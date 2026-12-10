@@ -1,30 +1,35 @@
 'use strict';
-// Save extract page: landscape waveform, drag-select, beat snap, zero-crossing edges,
-// preview / loop, Check join, save a 16-bit WAV next to the original.
-// Uses globals from app.js: Lib, $, audio, current, curBuf, audioCtx, folder, toast, show, fmt.
+// Save extract page, two steps:
+//  1. MARK: the track plays from where you were; tap MARK START then MARK END (snapped to beat + zero crossing).
+//  2. EDIT: END (left, coral) and START (right, green) side by side, each centred on its edge and showing
+//     the audio outside the extract dimmed. Drag / tap / nudge an edge, loop it, Check join, Save a 16-bit WAV.
+// Uses globals from app.js: Lib, $, audio, current, curBuf, audioCtx, toast, show, fmt, drawWave, stopSkim.
 
 const X = {
-  buf: null, sr: 44100, dur: 0,
-  mono: null,            // Float32Array (L+R)/2, for drawing and zero crossings
-  peaksHi: null,         // per-128-sample max abs, for fast zoomed drawing
-  start: 0, end: 0,      // seconds (already snapped)
-  fadedStart: false, fadedEnd: false,
-  viewA: 0, viewB: 0,    // visible range in the main view (seconds)
+  buf: null, sr: 44100, dur: 0, mono: null, peaksHi: null, norm: 1,
+  start: 0, end: 0, fadedStart: false, fadedEnd: false,
   snap: true, bpm: 0, beat0: 0, period: 0,
-  loop: true, src: null, playT0: 0, playFrom: 0, playing: false,
+  mode: 'mark',                         // 'mark' | 'edit'
+  // mark step
+  mSrc: null, mT0: 0, mFrom: 0, mPos: 0, mPlaying: false, mStart: null, mSpan: 12,
+  // edit step
+  span: 3,                              // seconds shown in each edge window
+  src: null, playT0: 0, playing: false,
   join: false, lead: 2, joinTimer: 0, joinNext: 0, joinPass: null,
   wasPlaying: false, resumeAt: 0,
 };
 const GAP = 0.3;          // silence between Check join passes
 const ZC_WIN = 0.005;     // look this far either side for a zero crossing
-
-const xc = { wave: $('xWave'), ov: $('xOv'), join: $('xJoinWave') };
+const COL = { a: '#5fb3ff', aDim: '#3b4a5e', y: '#f0b429', st: '#4cc38a', stDim: 'rgba(76,195,138,.32)', en: '#ff7f6e', enDim: 'rgba(255,127,110,.32)' };
+const xc = { mark: $('xMarkWave'), ov: $('xOv'), end: $('xEndWave'), start: $('xStartWave') };
 
 function fmtMs(t) {
   if (!isFinite(t) || t < 0) t = 0;
   const m = Math.floor(t / 60), s = t - m * 60;
   return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
 }
+function ctx() { audioCtx = audioCtx || new AudioContext({ sampleRate: 44100 }); if (audioCtx.state === 'suspended') audioCtx.resume(); return audioCtx; }
+const isOpen = () => !$('extractScreen').classList.contains('hidden');
 
 // ---------- Open / close ----------
 $('extractBtn').onclick = openExtract;
@@ -37,31 +42,32 @@ async function openExtract() {
   X.buf = curBuf; X.sr = curBuf.sampleRate; X.dur = curBuf.duration;
   prepMono();
   detectBeats();
-  // default selection: 8 beats (or 8 s) from where you were listening
-  const len = X.period ? X.period * 8 : 8;
-  let s = Math.min(Math.max(0, X.resumeAt), Math.max(0, X.dur - len));
-  X.start = edge(s, 'start'); X.end = edge(Math.min(X.dur, s + len), 'end');
-  const span = Math.min(X.dur, Math.max(20, (X.end - X.start) * 2.2));
-  setView((X.start + X.end) / 2 - span / 2, span);
+  X.snap = !!X.period;
+  X.start = 0; X.end = Math.min(X.dur, 8);
   $('xTitle').textContent = current.title || current.name;
-  $('xSub').textContent = [current.artist, current.name, fmt(X.dur), X.bpm ? Math.round(X.bpm) + ' BPM' : ''].filter(Boolean).join(' · ');
-  setJoin(false);
   updateSnapBtn();
   try { await Lib.setLandscape({ on: true }); } catch {}
   show('extractScreen');
-  setTimeout(() => { drawAll(); }, 250);
-  setTimeout(() => { drawAll(); }, 700);
-  updateReadout();
+  enterMark(X.resumeAt);
 }
 async function closeExtract() {
-  stopPreview(); stopJoin();
+  stopMarkPlay(); stopPreview(); stopJoin();
   try { await Lib.setLandscape({ on: false }); } catch {}
   show('reviewScreen');
   setTimeout(drawWave, 300);
   if (X.wasPlaying) { audio.currentTime = X.resumeAt; audio.play().catch(() => {}); }
 }
 $('xBack').onclick = closeExtract;
-window.addEventListener('resize', () => { if (!$('extractScreen').classList.contains('hidden')) drawAll(); });
+window.addEventListener('resize', () => { if (isOpen()) drawAll(); });
+
+function setMode(m) {
+  X.mode = m;
+  const mark = m === 'mark';
+  $('xMark').classList.toggle('hidden', !mark); $('xMarkCtrl').classList.toggle('hidden', !mark);
+  $('xEdit').classList.toggle('hidden', mark); $('xEditCtrl').classList.toggle('hidden', mark);
+  setTimeout(drawAll, 60); setTimeout(drawAll, 400);
+  updateReadout();
+}
 
 // ---------- Analysis ----------
 function prepMono() {
@@ -154,27 +160,136 @@ function edge(t, which) {
   if (which === 'start') X.fadedStart = z.faded; else X.fadedEnd = z.faded;
   return z.t;
 }
-function setStart(t) { X.start = edge(Math.min(t, X.end - 0.05), 'start'); afterEdit(); }
-function setEnd(t) { X.end = edge(Math.max(t, X.start + 0.05), 'end'); afterEdit(); }
+
+// ---------- Step 1: mark ----------
+function enterMark(from) {
+  stopPreview(); stopJoin(); setJoin(false);
+  X.mStart = null;
+  setMode('mark');
+  updateMarkUi();
+  startMarkPlay(Math.max(0, Math.min(X.dur - 0.05, from)));
+}
+function markPos() {
+  if (!X.mPlaying || !audioCtx) return X.mPos;
+  return Math.min(X.dur, X.mFrom + (audioCtx.currentTime - X.mT0));
+}
+function startMarkPlay(from) {
+  stopMarkPlay();
+  const c = ctx(), src = c.createBufferSource();
+  src.buffer = X.buf; src.connect(c.destination);
+  src.start(0, from);
+  src.onended = () => { if (X.mSrc === src) { X.mPos = X.dur; X.mSrc = null; X.mPlaying = false; updateMarkUi(); drawMark(); } };
+  X.mSrc = src; X.mT0 = c.currentTime; X.mFrom = from; X.mPos = from; X.mPlaying = true;
+  updateMarkUi(); animateMark();
+}
+function stopMarkPlay() {
+  if (X.mSrc) { X.mPos = markPos(); try { X.mSrc.onended = null; X.mSrc.stop(); } catch {} X.mSrc = null; }
+  X.mPlaying = false;
+  updateMarkUi();
+}
+function animateMark() { if (!X.mPlaying || X.mode !== 'mark' || !isOpen()) return; drawMark(); requestAnimationFrame(animateMark); }
+function seekMark(t) {
+  t = Math.max(0, Math.min(X.dur - 0.05, t));
+  if (X.mPlaying) startMarkPlay(t); else { X.mPos = t; drawMark(); }
+}
+$('xMPlay').onclick = () => { if (X.mPlaying) { stopMarkPlay(); drawMark(); } else startMarkPlay(X.mPos >= X.dur - 0.05 ? (X.mStart ?? 0) : X.mPos); };
+$('xBack5').onclick = () => seekMark(markPos() - 5);
+$('xFwd5').onclick = () => seekMark(markPos() + 5);
+$('xClear').onclick = () => { X.mStart = null; updateMarkUi(); drawMark(); };
+function updateMarkUi() {
+  const b = $('xMarkBtn');
+  const haveStart = X.mStart != null;
+  b.textContent = haveStart ? '● MARK END' : '● MARK START';
+  b.classList.toggle('st', !haveStart);
+  $('xMPlay').textContent = X.mPlaying ? '⏸ Pause' : '▶ Play';
+  $('xHint').innerHTML = haveStart
+    ? `Start set at <b>${fmtMs(X.mStart)}</b>. Tap again where it should end.<br>↺ clears it.`
+    : 'Tap <b>MARK START</b> as the bit you want begins.' + (X.snap ? '<br>Taps snap to the nearest beat.' : '<br>Taps snap to a zero crossing.');
+  $('xSub').textContent = [current && current.artist, fmt(X.dur), X.bpm ? Math.round(X.bpm) + ' BPM' : ''].filter(Boolean).join(' · ');
+}
+$('xMarkBtn').onclick = () => {
+  // what you hear now left the speaker outputLatency ago
+  const lat = X.mPlaying && audioCtx ? (audioCtx.outputLatency || audioCtx.baseLatency || 0) : 0;
+  const t = Math.max(0, markPos() - lat);
+  if (X.mStart == null) {
+    X.mStart = edge(t, 'start');
+    updateMarkUi(); drawMark();
+    return;
+  }
+  let e = edge(t, 'end');
+  if (e <= X.mStart + 0.05) {
+    // landed on (or before) the start: take the next beat, or at least 50 ms
+    e = edge(X.period && X.snap ? X.mStart + X.period : Math.max(t, X.mStart + 0.05), 'end');
+    if (e <= X.mStart + 0.05) { toast('End must be after the start'); return; }
+  }
+  stopMarkPlay();
+  X.start = X.mStart; X.end = e;
+  edge(X.start, 'start'); // refresh the faded flag for the start
+  enterEdit();
+};
+$('xRemark').onclick = () => enterMark(X.start - 2);
+
+function drawMark() {
+  const p = prepCanvas(xc.mark); if (!p) return;
+  const { c, w, h } = p, top = 4, bot = h - 16;
+  const pos = markPos(), a = pos - X.mSpan / 2, b = pos + X.mSpan / 2;
+  const tx = (t) => ((t - a) / (b - a)) * w;
+  beatGrid(c, a, b, w, top, bot, tx);
+  if (X.mStart != null) {
+    const xs = tx(X.mStart), xe = tx(Math.max(X.mStart, pos));
+    c.fillStyle = 'rgba(76,195,138,.14)'; c.fillRect(xs, 0, xe - xs, h);
+  }
+  drawRange(c, a, b, 0, w, top, bot - top, (t) => (t < 0 || t > X.dur ? '#202228' : COL.a));
+  timeLabels(c, a, b, w, h, tx);
+  if (X.mStart != null) {
+    const x = Math.round(tx(X.mStart));
+    if (x > -40 && x < w + 40) {
+      c.fillStyle = COL.st; c.fillRect(x - 1, 0, 3, h);
+      label(c, x + 4, 4, 'START ' + fmtMs(X.mStart) + (X.fadedStart ? '*' : ''), COL.st, '#06210f', 'left');
+    }
+  }
+  c.fillStyle = '#fff'; c.fillRect(Math.round(w / 2) - 1, 0, 3, h);
+  c.font = '11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'top'; c.fillText(fmtMs(pos) + (X.mPlaying ? ' ▶' : ' ❚❚'), w / 2 + 6, 6);
+}
+// tap or drag the scrolling waveform to move the play position
+(function () {
+  const cv = xc.mark; let x0 = null, p0 = 0, was = false;
+  const down = (x) => { x0 = x; p0 = markPos(); was = X.mPlaying; if (was) stopMarkPlay(); };
+  const move = (x) => { if (x0 == null) return; const w = cv.clientWidth; X.mPos = Math.max(0, Math.min(X.dur - 0.05, p0 - ((x - x0) / w) * X.mSpan)); drawMark(); };
+  const up = (x) => {
+    if (x0 == null) return;
+    if (Math.abs(x - x0) < 8) { const w = cv.clientWidth; X.mPos = Math.max(0, Math.min(X.dur - 0.05, p0 + ((x - w / 2 - cv.getBoundingClientRect().left) / w) * X.mSpan)); }
+    x0 = null;
+    if (was) startMarkPlay(X.mPos); else drawMark();
+  };
+  cv.addEventListener('touchstart', (e) => { e.preventDefault(); down(e.touches[0].clientX); }, { passive: false });
+  cv.addEventListener('touchmove', (e) => { e.preventDefault(); move(e.touches[0].clientX); }, { passive: false });
+  cv.addEventListener('touchend', (e) => { e.preventDefault(); up(e.changedTouches[0].clientX); }, { passive: false });
+  let md = false;
+  cv.addEventListener('mousedown', (e) => { md = true; down(e.clientX); });
+  window.addEventListener('mousemove', (e) => { if (md) move(e.clientX); });
+  window.addEventListener('mouseup', (e) => { if (md) { md = false; up(e.clientX); } });
+})();
+
+// ---------- Step 2: fine-tune ----------
+function enterEdit() {
+  // window wide enough to see a couple of beats either side of each edge
+  X.span = Math.min(X.dur, X.period ? X.period * 4 : 3);
+  setMode('edit');
+}
+function setStart(t) { X.start = edge(Math.max(0, Math.min(t, X.end - 0.05)), 'start'); afterEdit(); }
+function setEnd(t) { X.end = edge(Math.min(X.dur, Math.max(t, X.start + 0.05)), 'end'); afterEdit(); }
 function afterEdit() {
   if (X.end <= X.start) X.end = Math.min(X.dur, X.start + 0.05);
   updateReadout(); drawAll();
-  if (X.playing && !X.join) restartPreview();
+  if (X.playing && !X.join) startPreview();
 }
-
-// ---------- View ----------
-function setView(a, span) {
-  span = Math.min(X.dur, Math.max(0.05, span));
-  a = Math.min(Math.max(0, a), Math.max(0, X.dur - span));
-  X.viewA = a; X.viewB = a + span;
-}
-function zoom(f, centre) {
-  const c = centre ?? (X.viewA + X.viewB) / 2;
-  const span = (X.viewB - X.viewA) * f;
-  setView(c - (c - X.viewA) * f, span);
+function zoom(f) {
+  if (X.mode === 'mark') X.mSpan = Math.min(60, Math.max(2, X.mSpan * f));
+  else X.span = Math.min(Math.max(0.02, X.span * f), Math.max(0.02, X.dur));
   drawAll();
 }
-$('xZoomIn').onclick = () => zoom(0.5, (X.start + X.end) / 2 >= X.viewA && (X.start + X.end) / 2 <= X.viewB ? (X.start + X.end) / 2 : undefined);
+$('xZoomIn').onclick = () => zoom(0.5);
 $('xZoomOut').onclick = () => zoom(2);
 function updateSnapBtn() {
   $('xSnap').classList.toggle('on', X.snap);
@@ -183,20 +298,18 @@ function updateSnapBtn() {
 $('xSnap').onclick = () => {
   if (!X.period) { toast('No steady beat found in this track'); return; }
   X.snap = !X.snap; updateSnapBtn();
+  if (X.mode === 'mark') { updateMarkUi(); drawMark(); return; }
   if (X.snap) { X.start = edge(X.start, 'start'); X.end = edge(X.end, 'end'); }
-  updateReadout(); drawAll();
+  afterEdit();
 };
 function updateReadout() {
-  $('xStart').textContent = fmtMs(X.start) + (X.fadedStart ? '*' : '');
-  $('xEnd').textContent = fmtMs(X.end) + (X.fadedEnd ? '*' : '');
-  const len = X.end - X.start;
-  $('xLen').textContent = len.toFixed(2) + ' s';
-  const beats = X.period ? len / X.period : 0;
-  $('xBeats').textContent = X.period ? (Math.abs(beats - Math.round(beats)) < 0.05 ? Math.round(beats) + ' beats' : beats.toFixed(1) + ' beats') : '';
-  if (X.fadedStart || X.fadedEnd) $('xBeats').textContent += ' · *faded';
+  if (X.mode === 'mark') { updateMarkUi(); return; }
+  const len = X.end - X.start, beats = X.period ? len / X.period : 0;
+  const bt = X.period ? (Math.abs(beats - Math.round(beats)) < 0.05 ? Math.round(beats) + ' beats' : beats.toFixed(1) + ' beats') : '';
+  $('xSub').textContent = [current && current.artist, fmtMs(X.start) + ' → ' + fmtMs(X.end), len.toFixed(2) + ' s', bt, (X.fadedStart || X.fadedEnd) ? '*faded edge' : ''].filter(Boolean).join(' · ');
 }
 
-// ---------- Drawing ----------
+// ---------- Drawing helpers ----------
 function prepCanvas(cv) {
   const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h) return null;
@@ -204,7 +317,223 @@ function prepCanvas(cv) {
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   return { c, w, h };
 }
-// draw range [a,b] seconds into x0..x0+w
+function beatGrid(c, a, b, w, top, bot, tx) {
+  if (!(X.snap && X.period)) return;
+  const k0 = Math.ceil((a - X.beat0) / X.period), k1 = Math.floor((b - X.beat0) / X.period);
+  if (k1 - k0 > w / 4) return;
+  for (let k = k0; k <= k1; k++) {
+    const t = X.beat0 + k * X.period; if (t < 0 || t > X.dur) continue;
+    const x = Math.round(tx(t)) + 0.5;
+    c.strokeStyle = k % 4 === 0 ? '#4a5060' : '#2a2e3a'; c.beginPath(); c.moveTo(x, top); c.lineTo(x, bot); c.stroke();
+  }
+}
+function timeLabels(c, a, b, w, h, tx) {
+  const span = b - a;
+  const step = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60].find((s) => span / s <= 6) || 60;
+  c.fillStyle = '#6b6e78'; c.font = '10px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'bottom';
+  for (let t = Math.ceil(Math.max(0, a) / step) * step; t < Math.min(b, X.dur); t += step) c.fillText(step < 1 ? fmtMs(t) : fmt(t), tx(t) + 3, h - 2);
+}
+function label(c, x, y, text, bg, fg, align) {
+  c.font = 'bold 11px sans-serif'; c.textBaseline = 'top';
+  const tw = c.measureText(text).width + 12;
+  const x0 = align === 'center' ? x - tw / 2 : align === 'right' ? x - tw : x;
+  c.fillStyle = bg; c.beginPath(); c.roundRect ? c.roundRect(x0, y, tw, 17, 4) : c.rect(x0, y, tw, 17); c.fill();
+  c.fillStyle = fg; c.textAlign = 'left'; c.fillText(text, x0 + 6, y + 3);
+}
+function drawAll() { if (X.mode === 'mark') drawMark(); else { drawEdge('end'); drawEdge('start'); drawOverview(); } }
+
+// One edge window: centred on the edge, inside of the extract bright, outside dimmed.
+function drawEdge(which) {
+  const p = prepCanvas(xc[which]); if (!p) return;
+  const { c, w, h } = p, top = 22, bot = h - 16;
+  const e = which === 'end' ? X.end : X.start;
+  const a = e - X.span / 2, b = e + X.span / 2;
+  const tx = (t) => ((t - a) / (b - a)) * w;
+  const isEnd = which === 'end', col = isEnd ? COL.en : COL.st, dim = isEnd ? COL.enDim : COL.stDim;
+  beatGrid(c, a, b, w, top, bot, tx);
+  drawRange(c, a, b, 0, w, top, bot - top, (t) => (t < 0 || t > X.dur ? '#202228' : (isEnd ? t <= e : t >= e) ? col : dim));
+  // shade the outside half
+  c.fillStyle = 'rgba(11,11,13,.35)';
+  if (isEnd) c.fillRect(w / 2, 0, w / 2, h); else c.fillRect(0, 0, w / 2, h);
+  c.fillStyle = '#9a9ca5'; c.font = '10px sans-serif'; c.textBaseline = 'top';
+  c.textAlign = 'center'; c.fillText(isEnd ? 'AFTER END (not saved)' : 'BEFORE START (not saved)', isEnd ? w * 0.75 : w * 0.25, 26);
+  timeLabels(c, a, b, w, h, tx);
+  // the edge itself
+  c.fillStyle = col; c.fillRect(Math.round(w / 2) - 1, 0, 3, h);
+  const faded = isEnd ? X.fadedEnd : X.fadedStart;
+  label(c, w / 2, 3, (isEnd ? 'END ' : 'START ') + fmtMs(e) + (faded ? '*' : ''), col, isEnd ? '#2a0c07' : '#06210f', 'center');
+  // other edge, if it's in this window (short extracts)
+  const o = isEnd ? X.start : X.end;
+  if (o > a && o < b) { c.fillStyle = isEnd ? COL.st : COL.en; c.globalAlpha = 0.6; c.fillRect(Math.round(tx(o)), top, 2, bot - top); c.globalAlpha = 1; }
+  // playhead
+  const ph = playheadFor(which);
+  if (ph != null && ph > a && ph < b) { c.fillStyle = '#fff'; c.fillRect(Math.round(tx(ph)), 0, 2, h); }
+}
+function playheadFor(which) {
+  if (!audioCtx) return null;
+  if (X.join && X.joinPass) {
+    const jp = X.joinPass, el = audioCtx.currentTime - jp.t0;
+    if (el < 0 || el > jp.len - GAP) return null;
+    if (el < jp.joinAt) return which === 'end' ? X.end - jp.lead + el : null;
+    return which === 'start' ? X.start + (el - jp.joinAt) : null;
+  }
+  if (X.playing && X.src) {
+    const pos = previewPos();
+    if (pos == null) return null;
+    // show it in whichever window it is closer to
+    const nearEnd = Math.abs(pos - X.end) < Math.abs(pos - X.start);
+    return (which === 'end') === nearEnd ? pos : null;
+  }
+  return null;
+}
+function drawOverview() {
+  const p = prepCanvas(xc.ov); if (!p) return;
+  const { c, w, h } = p;
+  drawRange(c, 0, X.dur, 0, w, 0, h, (t) => (t >= X.start && t <= X.end ? COL.y : COL.aDim));
+  const xs = (X.start / X.dur) * w, xe = (X.end / X.dur) * w;
+  c.fillStyle = COL.st; c.fillRect(Math.round(xs) - 1, 0, 2, h);
+  c.fillStyle = COL.en; c.fillRect(Math.round(xe), 0, 2, h);
+}
+
+// ---------- Touch on the edge windows: drag to slide the audio under the edge, tap to move the edge there ----------
+function edgeTouch(which) {
+  const cv = xc[which];
+  let x0 = null, e0 = 0, pinch = null, moved = false;
+  const set = (t, final) => {
+    if (which === 'end') {
+      if (final) setEnd(t); else { X.end = Math.min(X.dur, Math.max(t, X.start + 0.05)); X.fadedEnd = false; updateReadout(); drawAll(); }
+    } else {
+      if (final) setStart(t); else { X.start = Math.max(0, Math.min(t, X.end - 0.05)); X.fadedStart = false; updateReadout(); drawAll(); }
+    }
+  };
+  const cur = () => (which === 'end' ? X.end : X.start);
+  const down = (x) => { x0 = x; e0 = cur(); moved = false; };
+  const move = (x) => { if (x0 == null) return; if (Math.abs(x - x0) > 8) moved = true; if (moved) set(e0 - ((x - x0) / cv.clientWidth) * X.span, false); };
+  const up = (x) => {
+    if (x0 == null) return;
+    if (moved) set(cur(), true);
+    else { const r = cv.getBoundingClientRect(); set(e0 + ((x - r.left) / r.width - 0.5) * X.span, true); }
+    x0 = null;
+  };
+  cv.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (e.touches.length === 2) { const [a, b] = e.touches; pinch = { d: Math.abs(a.clientX - b.clientX) || 1, s: X.span }; x0 = null; return; }
+    down(e.touches[0].clientX);
+  }, { passive: false });
+  cv.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (pinch && e.touches.length === 2) { const [a, b] = e.touches; const d = Math.abs(a.clientX - b.clientX) || 1; X.span = Math.min(Math.max(0.02, pinch.s * pinch.d / d), X.dur); drawAll(); return; }
+    move(e.touches[0].clientX);
+  }, { passive: false });
+  cv.addEventListener('touchend', (e) => { e.preventDefault(); if (pinch) { if (e.touches.length === 0) pinch = null; return; } up(e.changedTouches[0].clientX); }, { passive: false });
+  let md = false;
+  cv.addEventListener('mousedown', (e) => { md = true; down(e.clientX); });
+  window.addEventListener('mousemove', (e) => { if (md) move(e.clientX); });
+  window.addEventListener('mouseup', (e) => { if (md) { md = false; up(e.clientX); } });
+}
+edgeTouch('end'); edgeTouch('start');
+
+// ---------- Nudges ----------
+document.querySelectorAll('[data-nudge]').forEach((b) => b.addEventListener('click', () => {
+  const dir = Number(b.dataset.dir), which = b.dataset.nudge, cur = which === 'start' ? X.start : X.end;
+  if (b.dataset.step === 'beat') {
+    const step = X.period || 0.5;
+    if (X.snap && X.period) { const t = nearestBeat(cur + dir * step); which === 'start' ? setStart(t) : setEnd(t); }
+    else { const z = zeroCross(cur + dir * step); apply(which, z); }
+    return;
+  }
+  // 10 ms: zero crossing near the target, without beat snap, and make sure we actually move
+  const target = cur + dir * 0.010;
+  const z = zeroCross(target);
+  if ((dir > 0 && z.t <= cur) || (dir < 0 && z.t >= cur)) z.t = target;
+  apply(which, z);
+}));
+function apply(which, z) {
+  if (which === 'start') { X.start = Math.max(0, Math.min(z.t, X.end - 0.05)); X.fadedStart = z.faded; }
+  else { X.end = Math.min(X.dur, Math.max(z.t, X.start + 0.05)); X.fadedEnd = z.faded; }
+  afterEdit();
+}
+
+// ---------- Loop preview ----------
+function stopPreview() {
+  if (X.src) { try { X.src.onended = null; X.src.stop(); } catch {} X.src = null; }
+  X.playing = false; $('xPlay').textContent = '▶ Loop';
+  if (X.mode === 'edit' && isOpen()) drawAll();
+}
+function startPreview() {
+  if (X.src) { try { X.src.onended = null; X.src.stop(); } catch {} X.src = null; }
+  const c = ctx(), src = c.createBufferSource();
+  src.buffer = X.buf; src.loop = true; src.loopStart = X.start; src.loopEnd = X.end;
+  src.connect(c.destination);
+  src.start(0, X.start);
+  X.src = src; X.playT0 = c.currentTime; X.playing = true;
+  $('xPlay').textContent = '■ Stop';
+  animate();
+}
+function previewPos() {
+  if (!X.src || !audioCtx) return null;
+  const el = audioCtx.currentTime - X.playT0, len = X.end - X.start;
+  return X.start + (el % len);
+}
+function animate() { if (!X.playing || X.join || !isOpen()) return; drawEdge('end'); drawEdge('start'); requestAnimationFrame(animate); }
+$('xPlay').onclick = () => (X.playing && !X.join ? stopPreview() : startPreview());
+
+// ---------- Check join ----------
+function setJoin(on) {
+  X.join = on;
+  $('xPlayGroup').classList.toggle('hidden', on); $('xJoinGroup').classList.toggle('hidden', !on);
+}
+$('xCheck').onclick = () => { stopPreview(); setJoin(true); startJoin(); };
+$('xStopCheck').onclick = () => { stopJoin(); setJoin(false); drawAll(); };
+document.querySelectorAll('#xLead button').forEach((b) => b.addEventListener('click', () => {
+  X.lead = Number(b.dataset.l);
+  document.querySelectorAll('#xLead button').forEach((x) => x.classList.toggle('s', x === b));
+}));
+// One pass = [end-lead, end) + [start, start+lead) + 0.3 s silence. Built fresh for each pass so nudges apply next time round.
+function buildPass() {
+  const b = X.buf, sr = X.sr, ch = b.numberOfChannels;
+  const lead = Math.min(X.lead, X.end - X.start);
+  const e1 = Math.round(X.end * sr), e0 = Math.max(0, e1 - Math.round(lead * sr));
+  const s0 = Math.round(X.start * sr), s1 = Math.min(b.length, s0 + Math.round(lead * sr));
+  const gap = Math.round(GAP * sr);
+  const out = ctx().createBuffer(ch, (e1 - e0) + (s1 - s0) + gap, sr);
+  const fs = Math.round(0.0015 * sr);
+  for (let c = 0; c < ch; c++) {
+    const src = b.getChannelData(c), dst = out.getChannelData(c);
+    dst.set(src.subarray(e0, e1), 0);
+    dst.set(src.subarray(s0, s1), e1 - e0);
+    // same tiny fades the saved file would get if an edge had no clean crossing
+    if (X.fadedEnd) for (let i = 0; i < fs; i++) dst[e1 - e0 - 1 - i] *= i / fs;
+    if (X.fadedStart) for (let i = 0; i < fs; i++) dst[e1 - e0 + i] *= i / fs;
+    // soften the outer edges of the pass so the gap is quiet
+    const f = Math.round(0.01 * sr);
+    for (let i = 0; i < f; i++) { dst[i] *= i / f; dst[(e1 - e0) + (s1 - s0) - 1 - i] *= i / f; }
+  }
+  return { buf: out, joinAt: (e1 - e0) / sr, len: out.duration, lead };
+}
+function startJoin() {
+  stopJoin();
+  X.joinNext = ctx().currentTime + 0.05;
+  schedulePass();
+}
+function schedulePass() {
+  const c = ctx(), p = buildPass();
+  const src = c.createBufferSource(); src.buffer = p.buf; src.connect(c.destination);
+  src.start(X.joinNext);
+  X.joinPass = { src, t0: X.joinNext, ...p };
+  X.joinNext += p.len;
+  clearTimeout(X.joinTimer);
+  X.joinTimer = setTimeout(schedulePass, Math.max(10, (X.joinNext - c.currentTime - 0.15) * 1000));
+  X.playing = true;
+  animateJoin();
+}
+function stopJoin() {
+  clearTimeout(X.joinTimer); X.joinTimer = 0;
+  if (X.joinPass) { try { X.joinPass.src.stop(); } catch {} X.joinPass = null; }
+  X.playing = false;
+}
+function animateJoin() { if (!X.join || !X.joinPass || !isOpen()) return; drawEdge('end'); drawEdge('start'); requestAnimationFrame(animateJoin); }
+
 function drawRange(c, a, b, x0, w, top, h, colourFn) {
   const sr = X.sr, mid = top + h / 2, half = h / 2 - 2;
   const spp = ((b - a) * sr) / w; // samples per pixel
@@ -232,248 +561,6 @@ function drawRange(c, a, b, x0, w, top, h, colourFn) {
       if (x) c.lineTo(x0 + x, y); else c.moveTo(x0 + x, y);
     }
     c.stroke();
-  }
-}
-function drawAll() { if (X.join) drawJoin(); else { drawMain(); drawOverview(); } }
-function tToX(t, w) { return ((t - X.viewA) / (X.viewB - X.viewA)) * w; }
-function drawMain() {
-  const p = prepCanvas(xc.wave); if (!p) return;
-  const { c, w, h } = p, top = 4, bot = h - 16;
-  // beat grid
-  if (X.snap && X.period) {
-    const k0 = Math.ceil((X.viewA - X.beat0) / X.period), k1 = Math.floor((X.viewB - X.beat0) / X.period);
-    if (k1 - k0 < w / 4) for (let k = k0; k <= k1; k++) {
-      const x = Math.round(tToX(X.beat0 + k * X.period, w)) + 0.5;
-      c.strokeStyle = k % 4 === 0 ? '#4a5060' : '#262a35'; c.beginPath(); c.moveTo(x, top); c.lineTo(x, bot); c.stroke();
-    }
-  }
-  // selection
-  const xs = tToX(X.start, w), xe = tToX(X.end, w);
-  c.fillStyle = 'rgba(240,180,41,.14)'; c.fillRect(xs, 0, xe - xs, h);
-  drawRange(c, X.viewA, X.viewB, 0, w, top, bot - top, (t) => (t >= X.start && t <= X.end ? '#5fb3ff' : '#3b4a5e'));
-  // handles
-  for (const x of [xs, xe]) {
-    if (x < -20 || x > w + 20) continue;
-    c.fillStyle = '#f0b429'; c.fillRect(Math.round(x) - 1, 0, 3, h);
-    c.beginPath(); c.roundRect ? c.roundRect(x - 14, h / 2 - 22, 28, 44, 6) : c.rect(x - 14, h / 2 - 22, 28, 44); c.fill();
-    c.fillStyle = '#1d1500'; c.font = 'bold 12px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('◀▶', x, h / 2);
-  }
-  // time labels
-  const span = X.viewB - X.viewA;
-  const step = [0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10, 15, 30, 60].find((s) => span / s <= 10) || 60;
-  c.fillStyle = '#6b6e78'; c.font = '10px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'bottom';
-  for (let t = Math.ceil(X.viewA / step) * step; t < X.viewB; t += step) {
-    const x = tToX(t, w); c.fillText(step < 1 ? fmtMs(t) : fmt(t), x + 3, h - 2);
-  }
-  // playhead
-  if (X.playing && !X.join) {
-    const pos = previewPos();
-    if (pos != null) { c.fillStyle = '#fff'; c.fillRect(Math.round(tToX(pos, w)), 0, 2, h); }
-  }
-}
-function drawOverview() {
-  const p = prepCanvas(xc.ov); if (!p) return;
-  const { c, w, h } = p;
-  drawRange(c, 0, X.dur, 0, w, 0, h, (t) => (t >= X.start && t <= X.end ? '#f0b429' : '#3b4a5e'));
-  const a = (X.viewA / X.dur) * w, b = (X.viewB / X.dur) * w;
-  c.strokeStyle = '#5fb3ff'; c.lineWidth = 2; c.strokeRect(a + 1, 1, Math.max(3, b - a - 2), h - 2);
-}
-
-// ---------- Touch on the main waveform ----------
-(function () {
-  const cv = xc.wave;
-  let mode = null, x0 = 0, t0 = 0, pinch = null, viewAtStart = null;
-  const tAt = (clientX) => { const r = cv.getBoundingClientRect(); return X.viewA + ((clientX - r.left) / r.width) * (X.viewB - X.viewA); };
-  const xOf = (t) => { const r = cv.getBoundingClientRect(); return r.left + tToX(t, r.width); };
-  cv.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    if (e.touches.length === 2) {
-      const [a, b] = e.touches;
-      pinch = { d: Math.abs(a.clientX - b.clientX) || 1, c: tAt((a.clientX + b.clientX) / 2) };
-      viewAtStart = [X.viewA, X.viewB]; mode = 'pinch'; return;
-    }
-    const x = e.touches[0].clientX; x0 = x; t0 = tAt(x);
-    if (Math.abs(x - xOf(X.start)) < 28) mode = 'start';
-    else if (Math.abs(x - xOf(X.end)) < 28) mode = 'end';
-    else mode = 'new';
-  }, { passive: false });
-  cv.addEventListener('touchmove', (e) => {
-    e.preventDefault();
-    if (mode === 'pinch' && e.touches.length === 2) {
-      const [a, b] = e.touches; const d = Math.abs(a.clientX - b.clientX) || 1;
-      const f = pinch.d / d; const span0 = viewAtStart[1] - viewAtStart[0];
-      const c = pinch.c; const span = span0 * f;
-      setView(c - (c - viewAtStart[0]) * f, span); drawAll(); return;
-    }
-    const t = tAt(e.touches[0].clientX);
-    if (mode === 'start') { X.start = Math.min(t, X.end - 0.05); X.fadedStart = false; }
-    else if (mode === 'end') { X.end = Math.max(t, X.start + 0.05); X.fadedEnd = false; }
-    else if (mode === 'new' && Math.abs(e.touches[0].clientX - x0) > 8) { X.start = Math.min(t0, t); X.end = Math.max(t0, t); mode = 'newdrag'; }
-    else if (mode === 'newdrag') { X.start = Math.min(t0, t); X.end = Math.max(t0, t); }
-    updateReadout(); drawAll();
-  }, { passive: false });
-  cv.addEventListener('touchend', (e) => {
-    e.preventDefault();
-    if (mode === 'start') setStart(X.start);
-    else if (mode === 'end') setEnd(X.end);
-    else if (mode === 'newdrag') { const a = X.start, b = X.end; X.start = edge(a, 'start'); X.end = edge(b, 'end'); afterEdit(); }
-    else if (mode === 'new') {
-      // a tap: move the nearer edge there
-      if (Math.abs(t0 - X.start) < Math.abs(t0 - X.end)) setStart(t0); else setEnd(t0);
-    }
-    if (e.touches.length === 0) mode = null;
-  }, { passive: false });
-  // mouse (for testing on a computer)
-  let down = false;
-  cv.addEventListener('mousedown', (e) => { down = true; cv.dispatchEvent(new TouchEvent('touchstart', { touches: [new Touch({ identifier: 1, target: cv, clientX: e.clientX, clientY: e.clientY })], cancelable: true })); });
-  window.addEventListener('mousemove', (e) => { if (down) cv.dispatchEvent(new TouchEvent('touchmove', { touches: [new Touch({ identifier: 1, target: cv, clientX: e.clientX, clientY: e.clientY })], cancelable: true })); });
-  window.addEventListener('mouseup', () => { if (down) { down = false; cv.dispatchEvent(new TouchEvent('touchend', { touches: [], cancelable: true })); } });
-})();
-// overview: tap or drag to move the view
-(function () {
-  const cv = xc.ov;
-  const move = (clientX) => { const r = cv.getBoundingClientRect(); const t = ((clientX - r.left) / r.width) * X.dur; const span = X.viewB - X.viewA; setView(t - span / 2, span); drawAll(); };
-  cv.addEventListener('touchstart', (e) => { e.preventDefault(); move(e.touches[0].clientX); }, { passive: false });
-  cv.addEventListener('touchmove', (e) => { e.preventDefault(); move(e.touches[0].clientX); }, { passive: false });
-  cv.addEventListener('click', (e) => move(e.clientX));
-})();
-
-// ---------- Nudges ----------
-document.querySelectorAll('[data-nudge]').forEach((b) => b.addEventListener('click', () => {
-  const dir = Number(b.dataset.dir), which = b.dataset.nudge;
-  let step;
-  if (X.join) step = 0.010;
-  else step = X.snap && X.period ? X.period : 0.010;
-  const cur = which === 'start' ? X.start : X.end;
-  let target = cur + dir * step;
-  if (X.join || !X.snap) {
-    // 10 ms steps: zero-crossing search without beat snapping, and make sure we actually move
-    const z = zeroCross(target);
-    let t = z.t;
-    if ((dir > 0 && t <= cur) || (dir < 0 && t >= cur)) t = target;
-    if (which === 'start') { X.start = Math.min(t, X.end - 0.05); X.fadedStart = z.faded; }
-    else { X.end = Math.max(t, X.start + 0.05); X.fadedEnd = z.faded; }
-    afterEdit();
-  } else {
-    if (which === 'start') setStart(target); else setEnd(target);
-  }
-  // keep the moved edge in view
-  const t = which === 'start' ? X.start : X.end;
-  if (!X.join && (t < X.viewA || t > X.viewB)) { const span = X.viewB - X.viewA; setView(t - span / 2, span); drawAll(); }
-}));
-
-// ---------- Preview ----------
-function ctx() { audioCtx = audioCtx || new AudioContext({ sampleRate: 44100 }); if (audioCtx.state === 'suspended') audioCtx.resume(); return audioCtx; }
-function stopPreview() {
-  if (X.src) { try { X.src.onended = null; X.src.stop(); } catch {} X.src = null; }
-  X.playing = false; $('xPlay').textContent = '▶ Play'; drawAll();
-}
-function startPreview() {
-  stopPreview();
-  const c = ctx();
-  const src = c.createBufferSource();
-  src.buffer = X.buf; src.loop = X.loop; src.loopStart = X.start; src.loopEnd = X.end;
-  src.connect(c.destination);
-  const len = X.end - X.start;
-  if (X.loop) src.start(0, X.start); else src.start(0, X.start, len);
-  src.onended = () => { if (X.src === src) { X.src = null; X.playing = false; $('xPlay').textContent = '▶ Play'; drawAll(); } };
-  X.src = src; X.playT0 = c.currentTime; X.playFrom = X.start; X.playing = true;
-  $('xPlay').textContent = '■ Stop';
-  animate();
-}
-function restartPreview() { if (X.playing) startPreview(); }
-function previewPos() {
-  if (!X.src || !audioCtx) return null;
-  const el = audioCtx.currentTime - X.playT0, len = X.end - X.start;
-  return X.loop ? X.start + (el % len) : Math.min(X.end, X.start + el);
-}
-function animate() { if (!X.playing || X.join) return; drawMain(); requestAnimationFrame(animate); }
-$('xPlay').onclick = () => (X.playing && !X.join ? stopPreview() : startPreview());
-$('xLoop').onclick = () => {
-  X.loop = !X.loop;
-  $('xLoop').classList.toggle('on', X.loop); $('xLoop').textContent = X.loop ? '⟳ Loop' : '⟳ Once';
-  if (X.src) X.src.loop = X.loop;
-};
-
-// ---------- Check join ----------
-function setJoin(on) {
-  X.join = on;
-  $('xMain').classList.toggle('hidden', on); $('xJoin').classList.toggle('hidden', !on);
-  $('xPlayGroup').classList.toggle('hidden', on); $('xJoinGroup').classList.toggle('hidden', !on);
-  $('xZoomIn').classList.toggle('hidden', on); $('xZoomOut').classList.toggle('hidden', on); $('xSnap').classList.toggle('hidden', on);
-}
-$('xCheck').onclick = () => { stopPreview(); setJoin(true); setTimeout(() => { drawAll(); startJoin(); }, 50); };
-$('xStopCheck').onclick = () => { stopJoin(); setJoin(false); setTimeout(drawAll, 50); };
-document.querySelectorAll('#xLead button').forEach((b) => b.addEventListener('click', () => {
-  X.lead = Number(b.dataset.l);
-  document.querySelectorAll('#xLead button').forEach((x) => x.classList.toggle('s', x === b));
-  document.querySelectorAll('.jl').forEach((s) => { s.textContent = X.lead; });
-  drawAll();
-}));
-// One pass = [end-lead, end) + [start, start+lead) + 0.3 s silence. Built fresh for each pass so nudges apply next time round.
-function buildPass() {
-  const b = X.buf, sr = X.sr, ch = b.numberOfChannels;
-  const lead = Math.min(X.lead, X.end - X.start);
-  const e1 = Math.round(X.end * sr), e0 = Math.max(0, e1 - Math.round(lead * sr));
-  const s0 = Math.round(X.start * sr), s1 = Math.min(b.length, s0 + Math.round(lead * sr));
-  const gap = Math.round(GAP * sr);
-  const out = ctx().createBuffer(ch, (e1 - e0) + (s1 - s0) + gap, sr);
-  const fs = Math.round(0.0015 * sr);
-  for (let c = 0; c < ch; c++) {
-    const src = b.getChannelData(c), dst = out.getChannelData(c);
-    dst.set(src.subarray(e0, e1), 0);
-    dst.set(src.subarray(s0, s1), e1 - e0);
-    // same tiny fades the saved file would get if an edge had no clean crossing
-    if (X.fadedEnd) for (let i = 0; i < fs; i++) dst[e1 - e0 - 1 - i] *= i / fs;
-    if (X.fadedStart) for (let i = 0; i < fs; i++) dst[e1 - e0 + i] *= i / fs;
-    // soften the outer edges of the pass so the gap is quiet
-    const f = Math.round(0.01 * sr);
-    for (let i = 0; i < f; i++) { dst[i] *= i / f; dst[(e1 - e0) + (s1 - s0) - 1 - i] *= i / f; }
-  }
-  return { buf: out, joinAt: (e1 - e0) / sr, len: out.duration, lead };
-}
-function startJoin() {
-  stopJoin();
-  const c = ctx();
-  X.joinNext = c.currentTime + 0.05;
-  schedulePass();
-}
-function schedulePass() {
-  const c = ctx();
-  const p = buildPass();
-  const src = c.createBufferSource(); src.buffer = p.buf; src.connect(c.destination);
-  src.start(X.joinNext);
-  X.joinPass = { src, t0: X.joinNext, ...p };
-  X.joinNext += p.len;
-  clearTimeout(X.joinTimer);
-  X.joinTimer = setTimeout(schedulePass, Math.max(10, (X.joinNext - c.currentTime - 0.15) * 1000));
-  X.playing = true;
-  animateJoin();
-}
-function stopJoin() {
-  clearTimeout(X.joinTimer); X.joinTimer = 0;
-  if (X.joinPass) { try { X.joinPass.src.stop(); } catch {} X.joinPass = null; }
-  X.playing = false;
-}
-function animateJoin() { if (!X.join || !X.joinPass) return; drawJoin(); requestAnimationFrame(animateJoin); }
-function drawJoin() {
-  const p = prepCanvas(xc.join); if (!p) return;
-  const { c, w, h } = p, half = w / 2;
-  const lead = Math.min(X.lead, X.end - X.start);
-  drawRange(c, X.end - lead, X.end, 0, half, 6, h - 12, () => '#5fb3ff');
-  drawRange(c, X.start, X.start + lead, half, half, 6, h - 12, () => '#5fb3ff');
-  c.strokeStyle = '#2a2d36'; c.beginPath(); c.moveTo(0, h / 2 + 0.5); c.lineTo(w, h / 2 + 0.5); c.stroke();
-  c.fillStyle = '#f0b429'; c.fillRect(half - 1, 0, 3, h);
-  c.font = 'bold 11px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'top';
-  c.fillRect(half - 22, 0, 44, 16); c.fillStyle = '#1d1500'; c.fillText('JOIN', half, 2);
-  // playhead
-  const jp = X.joinPass;
-  if (jp && audioCtx) {
-    const el = audioCtx.currentTime - jp.t0;
-    if (el >= 0 && el <= jp.len - GAP) {
-      const x = el < jp.joinAt ? ((el / jp.lead) * half) : half + ((el - jp.joinAt) / jp.lead) * half;
-      c.fillStyle = '#fff'; c.fillRect(Math.round(x), 0, 2, h);
-    }
   }
 }
 

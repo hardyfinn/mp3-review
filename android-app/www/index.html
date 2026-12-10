@@ -85,27 +85,39 @@
     <button id="xZoomIn" class="pill">Zoom +</button>
     <button id="xBack" class="pill">✕ Back</button>
   </header>
-  <div id="xMain" class="xmain">
+  <!-- step 1: mark start and end while it plays -->
+  <div id="xMark" class="xmain">
+    <div class="xwv"><canvas id="xMarkWave"></canvas></div>
+  </div>
+  <div id="xMarkCtrl" class="xctrl">
+    <button id="xBack5" class="big">⏮ −5 s</button>
+    <button id="xMPlay" class="big">⏸ Pause</button>
+    <button id="xFwd5" class="big">+5 s ⏭</button>
+    <div id="xHint" class="hint"></div>
+    <button id="xClear" class="big" title="Clear the marks">↺</button>
+    <button id="xMarkBtn" class="markbtn">● MARK START</button>
+  </div>
+  <!-- step 2: fine-tune both edges -->
+  <div id="xEdit" class="xmain hidden">
     <div class="ov"><canvas id="xOv"></canvas></div>
-    <div class="xwv"><canvas id="xWave"></canvas><div id="xMsg" class="wave-msg"></div></div>
+    <div class="elab"><div class="le"><span>◀ inside extract</span><b>END</b><span>outside ▶</span></div><div class="ls"><span>◀ outside</span><b>START</b><span>inside extract ▶</span></div></div>
+    <div class="split">
+      <div class="xwv en"><canvas id="xEndWave"></canvas></div>
+      <div class="xwv st"><canvas id="xStartWave"></canvas></div>
+    </div>
   </div>
-  <div id="xJoin" class="xmain hidden">
-    <div class="jlab"><div>◀ LAST <span class="jl">2</span> s BEFORE END</div><div>FIRST <span class="jl">2</span> s AFTER START ▶</div></div>
-    <div class="xwv"><canvas id="xJoinWave"></canvas></div>
-  </div>
-  <div class="xctrl">
-    <div class="grp"><small>START</small><button class="nb" data-nudge="start" data-dir="-1">−</button><b id="xStart">0:00.00</b><button class="nb" data-nudge="start" data-dir="1">+</button></div>
-    <div class="grp"><small>END</small><button class="nb" data-nudge="end" data-dir="-1">−</button><b id="xEnd">0:00.00</b><button class="nb" data-nudge="end" data-dir="1">+</button></div>
-    <div class="len"><b id="xLen">0.00 s</b><span id="xBeats"></span></div>
+  <div id="xEditCtrl" class="xctrl hidden">
+    <div class="grp gE"><small>END</small><button class="nb" data-nudge="end" data-step="beat" data-dir="-1">◀<br>beat</button><button class="nb" data-nudge="end" data-step="ms" data-dir="-1">◀<br>10ms</button><button class="nb" data-nudge="end" data-step="ms" data-dir="1">10ms<br>▶</button><button class="nb" data-nudge="end" data-step="beat" data-dir="1">beat<br>▶</button></div>
+    <div class="grp gS"><small>START</small><button class="nb" data-nudge="start" data-step="beat" data-dir="-1">◀<br>beat</button><button class="nb" data-nudge="start" data-step="ms" data-dir="-1">◀<br>10ms</button><button class="nb" data-nudge="start" data-step="ms" data-dir="1">10ms<br>▶</button><button class="nb" data-nudge="start" data-step="beat" data-dir="1">beat<br>▶</button></div>
     <div id="xPlayGroup" class="row2">
-      <button id="xPlay" class="big play">▶ Play</button>
-      <button id="xLoop" class="big loopb on">⟳ Loop</button>
+      <button id="xPlay" class="big play">▶ Loop</button>
       <button id="xCheck" class="big chk">Check join</button>
     </div>
     <div id="xJoinGroup" class="row2 hidden">
       <div class="seg" id="xLead"><button data-l="1">1 s</button><button data-l="2" class="s">2 s</button><button data-l="4">4 s</button></div>
       <button id="xStopCheck" class="big loopb on">■ Stop</button>
     </div>
+    <button id="xRemark" class="big">Re-mark</button>
     <button id="xSave" class="big save">⤓ Save</button>
   </div>
 </section>
