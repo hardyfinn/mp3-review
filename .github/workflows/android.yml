@@ -6,6 +6,8 @@ on:
       - 'android-app/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'   # weekly: touches the key cache so GitHub never drops it
 
 permissions:
   contents: write
@@ -25,20 +27,36 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # One signing key for every build, so updates install over the old app.
+      # Gradle signs debug builds with ~/.android/debug.keystore; keep it in the cache.
+      - name: Restore signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: mp3review-signing-key-v1
+      - name: Stop here on the weekly keep-alive run
+        if: github.event_name == 'schedule'
+        run: echo "signing key cache touched"
       - run: npm ci
+        if: github.event_name != 'schedule'
       - run: npx cap sync android
+        if: github.event_name != 'schedule'
       - name: Build debug APK
+        if: github.event_name != 'schedule'
         working-directory: android-app/android
         run: ./gradlew --no-daemon assembleDebug
       - name: Rename APK
+        if: github.event_name != 'schedule'
         run: |
           V=$(grep versionName android/app/build.gradle | sed -E 's/.*"(.*)".*/\1/')
           cp android/app/build/outputs/apk/debug/app-debug.apk "MP3-Review-$V-android.apk"
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'schedule'
         with:
           name: mp3-review-apk
           path: android-app/MP3-Review-*-android.apk
       - name: Publish APK as a release (download it on the phone)
+        if: github.event_name != 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
