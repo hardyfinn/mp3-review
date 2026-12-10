@@ -28,12 +28,21 @@ jobs:
           distribution: temurin
           java-version: 17
       # One signing key for every build, so updates install over the old app.
-      # Gradle signs debug builds with ~/.android/debug.keystore; keep it in the cache.
+      # The key lives only in the Actions cache (never in the repo); made once on the first run.
       - name: Restore signing key
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: mp3review-signing-key-v1
+          path: ~/.mp3review/mp3review.keystore
+          key: mp3review-signing-key-v2
+      - name: Make the signing key if the cache was empty
+        if: github.event_name != 'schedule'
+        run: |
+          mkdir -p ~/.mp3review
+          if [ ! -f ~/.mp3review/mp3review.keystore ]; then
+            keytool -genkeypair -keystore ~/.mp3review/mp3review.keystore -storepass android -keypass android \
+              -alias mp3review -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=MP3 Review"
+          fi
+          keytool -list -v -keystore ~/.mp3review/mp3review.keystore -storepass android | grep SHA256
       - name: Stop here on the weekly keep-alive run
         if: github.event_name == 'schedule'
         run: echo "signing key cache touched"

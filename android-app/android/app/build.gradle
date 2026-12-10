@@ -7,8 +7,8 @@ android {
         applicationId "com.haer.mp3review"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.2.1"
+        versionCode 7
+        versionName "1.2.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,7 +16,20 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        fixed {
+            storeFile file("${System.getProperty('user.home')}/.mp3review/mp3review.keystore")
+            storePassword 'android'
+            keyAlias 'mp3review'
+            keyPassword 'android'
+        }
+    }
     buildTypes {
+        debug {
+            if (file("${System.getProperty('user.home')}/.mp3review/mp3review.keystore").exists()) {
+                signingConfig signingConfigs.fixed
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
