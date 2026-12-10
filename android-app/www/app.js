@@ -124,7 +124,7 @@ $('foldersBtn').onclick = goFolders;
 $('clearBtn').onclick = goFolders;
 
 // ---------- Opening a folder ----------
-async function openFolder(f) {
+async function openFolder(f, auto = false) {
   cancelCountdown();
   stopSkim(true); stopAudio();
   folder = f; lastFolder = f.path; store.set('lastFolder', f.path);
@@ -132,10 +132,13 @@ async function openFolder(f) {
   $('list').innerHTML = '<div class="empty">Loading…</div>';
   show('reviewScreen');
   let r;
-  if (f.loose) {
-    const all = await Lib.scanFolder({ path: f.path });
-    r = { files: all.files.filter((x) => !x.disc), discs: [] };
-  } else r = await Lib.scanFolder({ path: f.path });
+  try {
+    if (f.loose) {
+      const all = await Lib.scanFolder({ path: f.path });
+      r = { files: all.files.filter((x) => !x.disc), discs: [] };
+    } else r = await Lib.scanFolder({ path: f.path });
+  } catch { r = { files: [], discs: [] }; }
+  if (folder !== f) return; // another folder was opened meanwhile
   r.files = r.files.filter((x) => !EXTRACT_RE.test(x.name)); // saved extracts are not reviewed
   tracks = r.files.map((x, i) => ({ ...x, num: i + 1, artist: '', title: '', duration: 0, bitrate: 0, el: null }));
   discs = r.discs;
@@ -143,7 +146,13 @@ async function openFolder(f) {
   sortKey = 'num'; sortDir = 1; filter = 'all';
   syncHeadButtons();
   renderList(); updateStats();
-  if (!tracks.length) { $('list').innerHTML = '<div class="empty">No music files in this folder.</div>'; updateNow(); scheduleNextFolder(); return; }
+  if (!tracks.length) {
+    $('list').innerHTML = '<div class="empty">No music files in this folder.</div>'; updateNow();
+    if (auto) { skipped.push(f.name); goNextFolder(); }  // moving on by itself: skip empty folders without stopping
+    return;
+  }
+  if (auto && skipped.length) { toast(`Skipped ${skipped.length === 1 ? 'empty folder ' + skipped[0] : skipped.length + ' empty folders'}`, 3000); }
+  skipped = [];
   const first = tracks.find((t) => statusOf(t) === 'todo') || tracks[0];
   select(first);
   loadMeta(tracks.slice());
@@ -244,7 +253,8 @@ function updateRow(t) {
   row.classList.toggle('cur', t === current);
   row.querySelector('b').textContent = t.title || t.name;
   row.querySelector('.tt span').textContent = t.artist || t.name;
-  row.querySelector('.du').textContent = t.duration ? fmt(t.duration) : '';
+  row.querySelector('.du').textContent = t.bad ? "can't play" : t.duration ? fmt(t.duration) : '';
+  row.classList.toggle('bad', !!t.bad);
 }
 function renderList() {
   const list = $('list');
@@ -327,7 +337,7 @@ async function select(t) {
     const res = await fetch(fileUrl(t.path));
     if (!res.ok) throw new Error(res.status);
     buf = await res.arrayBuffer();
-  } catch { if (token === loadToken) $('waveMsg').textContent = 'Could not open this file'; return; }
+  } catch { if (token === loadToken) { $('waveMsg').textContent = 'Could not open this file'; markBad(t); } return; }
   if (token !== loadToken) return;
   if (blobUrl) URL.revokeObjectURL(blobUrl);
   blobUrl = URL.createObjectURL(new Blob([buf]));
@@ -380,7 +390,13 @@ document.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('clic
 $('startBtn').onclick = () => { stopSkim(); seekTo(0); };
 $('playBtn').onclick = () => { if (!current) return; if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
 audio.addEventListener('play', () => { $('playBtn').textContent = '⏸ Pause'; Lib.keepAlive({ on: true, text: current ? (current.title || current.name) : 'Reviewing' }).catch(() => {}); loop(); });
-audio.addEventListener('pause', () => { $('playBtn').textContent = '▶ Play'; Lib.keepAlive({ on: false }).catch(() => {}); drawWave(); updateTime(); });
+let keepOffTimer = 0;
+audio.addEventListener('pause', () => {
+  $('playBtn').textContent = '▶ Play';
+  clearTimeout(keepOffTimer);
+  keepOffTimer = setTimeout(() => { if (audio.paused) Lib.keepAlive({ on: false }).catch(() => {}); }, 3000);
+  drawWave(); updateTime();
+});
 audio.addEventListener('seeked', () => { drawWave(); updateTime(); });
 audio.addEventListener('loadedmetadata', () => { if (current && !current.duration) { current.duration = audio.duration; updateRow(current); } updateTime(); });
 let raf = 0;
@@ -415,6 +431,19 @@ function updateSkimBadge() {
 }
 $('skimBtn').onclick = () => (skim.on ? stopSkim() : startSkim());
 
+// ---------- Files that won't play: mark them and move on ----------
+function markBad(t) {
+  if (!t || t.bad) return;
+  t.bad = true; updateRow(t);
+  if (t !== current) return;
+  toast(`Can't play ${t.title || t.name}, skipping it`, 2500);
+  const vis = sorted(), i = vis.indexOf(t);
+  const next = vis.slice(i + 1).find((x) => !x.bad && statusOf(x) === 'todo') || vis.find((x) => !x.bad && statusOf(x) === 'todo');
+  if (next) { select(next); return; }
+  goNextFolder();  // nothing playable left here
+}
+audio.addEventListener('error', () => { if (current && audio.getAttribute('src')) markBad(current); });
+
 // ---------- Marking ----------
 function setStatus(t, status) {
   const prev = statusOf(t);
@@ -442,10 +471,10 @@ function markAndNext(status) {
   setStatus(current, status);
   const next = neighbour(1);
   if (next) { select(next); return; }
-  stopSkim(); audio.pause();
-  const todo = sorted().find((t) => statusOf(t) === 'todo');
+  stopSkim();
+  const todo = sorted().find((t) => statusOf(t) === 'todo' && !t.bad);
   if (todo) { toast('End of list. Going back to the first one you skipped.'); select(todo); return; }
-  scheduleNextFolder();
+  goNextFolder();
 }
 $('keepBtn').onclick = () => markAndNext('keep');
 $('delBtn').onclick = () => markAndNext('del');
@@ -458,26 +487,15 @@ $('undoBtn').onclick = () => {
 };
 
 // ---------- Next folder ----------
-function scheduleNextFolder() {
+// Straight on to the next folder A to Z (Hardy: no countdown). Empty or unplayable folders are skipped.
+let skipped = [];
+function goNextFolder() {
   const i = folders.findIndex((f) => f.path === (folder && folder.path));
   const next = folders[i + 1];
-  if (!next) { toast('That was the last folder.', 4000); return; }
-  let n = 3;
-  const tick = () => {
-    $('toastText').innerHTML = '';
-    $('toastText').append(`Next folder in ${n} s: `);
-    const b = document.createElement('b'); b.textContent = next.name; $('toastText').append(b);
-  };
-  clearTimeout(toastTimer);
-  tick();
-  $('toastBtn').classList.remove('hidden');
-  $('toast').classList.remove('hidden');
-  countdown = setInterval(() => {
-    n--;
-    if (n <= 0) { cancelCountdown(); openFolder(next); return; }
-    tick();
-  }, 1000);
+  if (!next) { stopSkim(); audio.pause(); toast(skipped.length ? 'That was the last folder (the ones after it were empty).' : 'That was the last folder.', 4000); skipped = []; return; }
+  openFolder(next, true);
 }
+const scheduleNextFolder = goNextFolder;
 function cancelCountdown() {
   if (countdown) { clearInterval(countdown); countdown = null; $('toast').classList.add('hidden'); }
 }
