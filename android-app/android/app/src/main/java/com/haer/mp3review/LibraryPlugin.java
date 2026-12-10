@@ -198,14 +198,25 @@ public class LibraryPlugin extends Plugin {
     // ---------- Bin ----------
     private List<String> pendingTrash;
 
-    Uri uriFor(String path) {
+    /** Looks the file up in MediaStore. Audio collection first (what the bin expects), then the general Files one. */
+    Uri uriFor(String path, boolean audio) {
         String[] proj = {MediaStore.MediaColumns._ID};
-        Uri files = MediaStore.Files.getContentUri("external");
-        try (Cursor c = getContext().getContentResolver().query(files, proj,
+        Uri coll = audio ? MediaStore.Audio.Media.getContentUri("external") : MediaStore.Files.getContentUri("external");
+        try (Cursor c = getContext().getContentResolver().query(coll, proj,
                 MediaStore.MediaColumns.DATA + "=?", new String[]{path}, null)) {
-            if (c != null && c.moveToFirst()) return ContentUris.withAppendedId(files, c.getLong(0));
-        }
+            if (c != null && c.moveToFirst()) return ContentUris.withAppendedId(coll, c.getLong(0));
+        } catch (Throwable ignored) {}
         return null;
+    }
+
+    Uri uriFor(String path) {
+        Uri u = uriFor(path, true);
+        return u != null ? u : uriFor(path, false);
+    }
+
+    static String why(Throwable e) {
+        String m = e.getMessage();
+        return e.getClass().getSimpleName() + (m != null ? ": " + m : "");
     }
 
     @PluginMethod
@@ -214,6 +225,7 @@ public class LibraryPlugin extends Plugin {
         List<String> paths = new ArrayList<>();
         try { for (int i = 0; i < arr.length(); i++) paths.add(arr.getString(i)); } catch (Exception e) { call.reject("bad paths"); return; }
         getBridge().execute(() -> {
+          try {
             List<Uri> uris = new ArrayList<>();
             List<String> found = new ArrayList<>();
             List<String> missing = new ArrayList<>();
@@ -237,26 +249,58 @@ public class LibraryPlugin extends Plugin {
             }
             if (Build.VERSION.SDK_INT < 30) { call.reject("Android 11 or newer needed for the bin"); return; }
             pendingTrash = found;
-            PendingIntent pi = MediaStore.createTrashRequest(getContext().getContentResolver(), uris, true);
+            PendingIntent pi;
+            try {
+                pi = MediaStore.createTrashRequest(getContext().getContentResolver(), uris, true);
+            } catch (Throwable first) {
+                // Retry with the general Files ids in case the phone refuses the audio ones.
+                List<Uri> alt = new ArrayList<>();
+                for (String p : found) { Uri u = uriFor(p, false); if (u != null) alt.add(u); }
+                if (alt.isEmpty()) throw first;
+                pi = MediaStore.createTrashRequest(getContext().getContentResolver(), alt, true);
+            }
             IntentSenderRequest req = new IntentSenderRequest.Builder(pi.getIntentSender()).build();
             getActivity().runOnUiThread(() -> startIntentSenderResult(call, req));
+          } catch (Throwable e) {
+            CrashLog.note(getContext(), "trash", e);
+            call.reject("Android refused the bin request (" + why(e) + ")");
+          }
         });
     }
 
     void startIntentSenderResult(PluginCall call, IntentSenderRequest req) {
         // Capacitor's startActivityForResult only takes Intents, so wrap the system confirm in a tiny launcher.
-        getBridge().saveCall(call);
-        TrashLauncher.launch(getActivity(), req, (ok) -> {
-            JSObject r = new JSObject();
-            JSArray done = new JSArray();
-            JSArray failed = new JSArray();
-            if (ok && pendingTrash != null) for (String p : pendingTrash) { if (new File(p).exists()) failed.put(p); else done.put(p); }
-            r.put("confirmed", ok);
-            r.put("done", done);
-            r.put("failed", failed);
-            call.resolve(r);
+        try {
+            getBridge().saveCall(call);
+            TrashLauncher.launch(getActivity(), req, (ok) -> {
+                try {
+                    JSObject r = new JSObject();
+                    JSArray done = new JSArray();
+                    JSArray failed = new JSArray();
+                    if (ok && pendingTrash != null) for (String p : pendingTrash) { if (new File(p).exists()) failed.put(p); else done.put(p); }
+                    r.put("confirmed", ok);
+                    r.put("done", done);
+                    r.put("failed", failed);
+                    call.resolve(r);
+                } catch (Throwable e) {
+                    CrashLog.note(getContext(), "trash result", e);
+                    call.reject("Bin result failed (" + why(e) + ")");
+                }
+                getBridge().releaseCall(call);
+            });
+        } catch (Throwable e) {
+            CrashLog.note(getContext(), "trash launch", e);
             getBridge().releaseCall(call);
-        });
+            call.reject("Could not open the bin confirm (" + why(e) + ")");
+        }
+    }
+
+    /** Text of the last crash or caught bin error, then clears it. */
+    @PluginMethod
+    public void lastCrash(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("text", CrashLog.take(getContext()));
+        call.resolve(r);
     }
 
     // ---------- Orientation ----------

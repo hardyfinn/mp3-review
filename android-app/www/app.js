@@ -67,6 +67,23 @@ async function boot() {
   await loadFolders();
   show('folderScreen');
   if (typeof migrateExtracts === 'function') migrateExtracts();
+  showLastCrash();
+}
+// If the app crashed (or the bin refused) last time, show the details once so they can be copied and sent.
+async function showLastCrash() {
+  let t = '';
+  try { t = (await Lib.lastCrash()).text || ''; } catch {}
+  if (!t) return;
+  const box = document.createElement('div');
+  box.className = 'crashBox';
+  box.innerHTML = '<h3>The app hit a problem last time</h3><p>Tap Copy and paste this to Claude.</p><pre></pre><div><button class="cCopy">Copy</button><button class="cClose">Close</button></div>';
+  box.querySelector('pre').textContent = t;
+  box.querySelector('.cCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(t); toast('Copied'); }
+    catch { const r = document.createRange(); r.selectNodeContents(box.querySelector('pre')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); toast('Selected. Use Copy from the menu.'); }
+  };
+  box.querySelector('.cClose').onclick = () => box.remove();
+  document.body.appendChild(box);
 }
 $('grantBtn').onclick = async () => {
   const r = await Lib.requestAccess();
@@ -590,7 +607,7 @@ async function moveToBin() {
   if (current && marks[current.path] === 'del') { stopSkim(true); stopAudio(); }
   let r;
   try { r = await Lib.trash({ paths }); }
-  catch (e) { toast('Could not move files: ' + (e.message || e), 5000); return; }
+  catch (e) { toast('Could not move files: ' + (e.message || e), 8000); return; }
   if (r.confirmed === false) { toast('Cancelled. Nothing was moved.'); return; }
   const gone = new Set(r.done);
   // files that were already missing count as gone too

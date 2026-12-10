@@ -6,6 +6,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        CrashLog.install(getApplicationContext());
         registerPlugin(LibraryPlugin.class);
         super.onCreate(savedInstanceState);
         TrashLauncher.register(this);

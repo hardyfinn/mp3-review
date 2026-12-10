@@ -22,6 +22,7 @@ public class TrashLauncher {
     }
 
     static void launch(Activity a, IntentSenderRequest req, Done done) {
+        if (launcher == null) throw new IllegalStateException("bin launcher not ready");
         pending = done;
         launcher.launch(req);
     }
