@@ -137,3 +137,32 @@ canvas{display:block;width:100%;height:100%}
 .tgrp small{font-size:9px;letter-spacing:.06em;color:var(--m);margin:0 3px}.tgrp b{font-size:13px;min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
 .tgrp .pb{width:28px;height:36px;font-size:18px;color:var(--m);border-radius:8px}.tgrp .pb:active{background:var(--line)}
 .markbtn{touch-action:manipulation}
+/* 1.4.0 icon transport row */
+.tr{grid-template-columns:repeat(5,1fr)}
+.tr button{display:flex;align-items:center;justify-content:center;gap:5px}
+.tr button b{font-size:14px}
+/* 1.4.0 extract library */
+.pill.x{background:#3a2f12;border-color:var(--y);color:var(--y)}
+.fh-pills{display:flex;gap:8px}
+.libsum{font-size:12px;color:var(--m);margin-top:2px}
+.lseg{display:flex;margin:4px 16px 6px;background:var(--p);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.lseg button{flex:1;padding:10px 0;font-size:14px;color:var(--m)}.lseg button.s{background:#24486e;color:#fff}
+.lgrp{font-size:11px;letter-spacing:.08em;color:var(--y);padding:12px 16px 4px;font-weight:700}
+.lrow{display:flex;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid #1f2026}
+.lrow.open{background:#1f2a38;border-left:3px solid var(--a);padding-left:11px}
+.lpb{width:40px;height:40px;border-radius:20px;background:var(--p2);border:1px solid var(--line);font-size:15px;flex-shrink:0}
+.lpb.on{background:#24486e;border-color:var(--a)}
+.lrow .tt{flex:1;min-width:0}.lrow b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow small{display:block;color:var(--m);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .du{font-size:12px;color:var(--m);text-align:right;white-space:nowrap}
+.ltag{display:inline-block;font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#3a2f12;color:var(--y);margin-top:2px}
+.lwv{background:#1f2a38;padding:2px 14px 0 64px}.lwv canvas{width:100%;height:54px;display:block}
+.lacts{display:flex;gap:6px;padding:8px 14px 12px 64px;background:#1f2a38;border-bottom:1px solid #1f2026}
+.lacts button{flex:1;background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:10px 0;font-size:13px;font-weight:600}
+.lacts .del{color:var(--d);border-color:#5a2a2a}.lacts button:active{filter:brightness(1.4)}
+.rbox{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9;display:flex;align-items:flex-start;justify-content:center;padding-top:90px}
+.rcard{background:var(--p);border:1px solid var(--line);border-radius:16px;padding:16px;width:calc(100% - 32px);max-width:420px}
+.rcard input{width:100%;margin:12px 0;background:#101114;border:1px solid var(--a);border-radius:10px;padding:12px;color:var(--t);font:15px Roboto,sans-serif}
+.rbtns{display:flex;gap:8px;justify-content:flex-end}.pill.ok{background:#1d4a35;border-color:var(--k);color:#c9f2dd}
+.normb{background:var(--p2);border:1px solid var(--line)}.normb.on{background:#24486e;border-color:var(--a);color:#fff}
+.folder span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.folder{min-width:0;flex:1}

@@ -20,7 +20,7 @@
 <!-- ===== Folder screen ===== -->
 <section id="folderScreen" class="screen hidden">
   <header class="fh">
-    <div class="fh-row"><b id="rootName">Music</b><button id="binPill2" class="pill d">Bin 0</button></div>
+    <div class="fh-row"><b id="rootName">Music</b><span class="fh-pills"><button id="libPill2" class="pill x">✂ 0</button><button id="binPill2" class="pill d">Bin 0</button></span></div>
     <div id="folderSummary" class="muted">Loading…</div>
   </header>
   <div id="carryOn" class="cont hidden"><span>CARRY ON WHERE YOU LEFT OFF</span><b id="carryName"></b></div>
@@ -32,6 +32,7 @@
   <header class="top">
     <div class="folder"><b id="folderName">Folder</b><span id="folderInfo"></span></div>
     <button id="foldersBtn" class="pill">Folders</button>
+    <button id="libPill" class="pill x">✂ 0</button>
     <button id="binPill" class="pill d">Bin 0</button>
   </header>
   <div class="now">
@@ -43,11 +44,11 @@
   <div id="waveWrap"><canvas id="wave"></canvas><div id="waveMsg" class="wave-msg"></div></div>
   <div class="time"><b id="tNow">0:00</b><span class="muted">tap waveform to jump</span><span id="tDur">0:00</span></div>
   <div class="tr">
-    <button id="startBtn">⏮ Start</button>
-    <button id="playBtn">⏸ Pause</button>
-    <button id="skimBtn">Skim</button>
-    <button id="undoBtn">↶ Undo</button>
-    <button id="extractBtn" class="x">✂ Extract</button>
+    <button id="startBtn" aria-label="Back to start"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14"/><path d="M19 5L9 12l10 7z" fill="currentColor"/></svg></button>
+    <button id="playBtn" aria-label="Pause"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/></svg></button>
+    <button id="skimBtn" aria-label="Skim"><svg viewBox="0 0 25 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l5 4-5 4z" fill="currentColor"/><path d="M10 8l5 4-5 4z" fill="currentColor"/><path d="M18 8l5 4-5 4z" fill="currentColor"/><path d="M7.5 19.5h1M15.5 19.5h1" stroke-width="2.5"/></svg></button>
+    <button id="undoBtn" aria-label="Undo"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    <button id="extractBtn" class="x" aria-label="Save extract"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg></button>
   </div>
   <div class="kd">
     <button id="keepBtn" class="keep">✓ Keep</button>
@@ -120,9 +121,19 @@
       <button id="xStopCheck" class="big loopb on">■ Stop</button>
     </div>
     <button id="xRemark" class="big">Re-mark</button>
+    <button id="xNorm" class="big normb" title="Turn the extract up so its loudest peak is at −1 dB">Norm</button>
     <button id="xSave" class="big save">⤓ Save</button>
   </div>
 </section>
+
+<!-- ===== Extract library ===== -->
+<section id="libSheet" class="sheet hidden">
+  <div class="sheet-head"><div><b>✂ Extracts</b><div id="libSum" class="libsum"></div></div><button id="libClose" class="pill">✕ Close</button></div>
+  <div class="lseg" id="libSeg"><button data-f="folder">This folder</button><button data-f="all" class="s">All</button></div>
+  <div id="libList" class="scroll"></div>
+  <footer class="bot one"><button id="libSort" class="pill">Sort: newest first</button></footer>
+</section>
+<div id="renameBox" class="rbox hidden"><div class="rcard"><b>Rename extract</b><input id="renameIn" type="text" autocomplete="off" spellcheck="false"><div class="rbtns"><button id="renameCancel" class="pill">Cancel</button><button id="renameOk" class="pill ok">Rename</button></div></div></div>
 
 <!-- ===== Bin sheet ===== -->
 <section id="binSheet" class="sheet hidden">
@@ -136,5 +147,6 @@
 <audio id="audio" preload="auto"></audio>
 <script src="app.js"></script>
 <script src="extract.js"></script>
+<script src="lib.js"></script>
 </body>
 </html>

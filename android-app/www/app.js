@@ -66,6 +66,7 @@ async function boot() {
   try { await Lib.askNotifications(); } catch {}
   await loadFolders();
   show('folderScreen');
+  if (typeof migrateExtracts === 'function') migrateExtracts();
 }
 $('grantBtn').onclick = async () => {
   const r = await Lib.requestAccess();
@@ -80,7 +81,7 @@ document.addEventListener('visibilitychange', async () => {
 // ---------- Folder screen ----------
 async function loadFolders() {
   const r = await Lib.listFolders({ root });
-  folders = r.folders;
+  folders = r.folders.filter((f) => f.name.toLowerCase() !== 'zz extracts'); // the extracts folder is never reviewed
   if (r.rootHasAudio) folders.unshift({ name: '(loose files in ' + ($('rootName').textContent) + ')', path: root, loose: true });
   renderFolders();
 }
@@ -389,10 +390,11 @@ document.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('clic
 }));
 $('startBtn').onclick = () => { stopSkim(); seekTo(0); };
 $('playBtn').onclick = () => { if (!current) return; if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
-audio.addEventListener('play', () => { $('playBtn').textContent = '⏸ Pause'; Lib.keepAlive({ on: true, text: current ? (current.title || current.name) : 'Reviewing' }).catch(() => {}); loop(); });
+const ICON = {"play": "<svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 4.5l13 7.5-13 7.5z\" fill=\"currentColor\"/></svg>", "pause": "<svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"6\" y=\"4.5\" width=\"4\" height=\"15\" rx=\"1\" fill=\"currentColor\" stroke=\"none\"/><rect x=\"14\" y=\"4.5\" width=\"4\" height=\"15\" rx=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg>", "skim": "<svg viewBox=\"0 0 25 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M10 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M18 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M7.5 19.5h1M15.5 19.5h1\" stroke-width=\"2.5\"/></svg>"};
+audio.addEventListener('play', () => { $('playBtn').innerHTML = ICON.pause; $('playBtn').setAttribute('aria-label', 'Pause'); Lib.keepAlive({ on: true, text: current ? (current.title || current.name) : 'Reviewing' }).catch(() => {}); loop(); });
 let keepOffTimer = 0;
 audio.addEventListener('pause', () => {
-  $('playBtn').textContent = '▶ Play';
+  $('playBtn').innerHTML = ICON.play; $('playBtn').setAttribute('aria-label', 'Play');
   clearTimeout(keepOffTimer);
   keepOffTimer = setTimeout(() => { if (audio.paused) Lib.keepAlive({ on: false }).catch(() => {}); }, 3000);
   drawWave(); updateTime();
@@ -427,7 +429,7 @@ function updateSkimBadge() {
   $('skimBadge').classList.toggle('hidden', !skim.on);
   $('skimBadge').textContent = `SKIM ${lastSkip}s`;
   $('skimBtn').classList.toggle('on', skim.on);
-  $('skimBtn').textContent = skim.on ? `Skim ${lastSkip}s` : 'Skim';
+  $('skimBtn').innerHTML = ICON.skim + (skim.on ? `<b>${lastSkip}s</b>` : '');
 }
 $('skimBtn').onclick = () => (skim.on ? stopSkim() : startSkim());
 

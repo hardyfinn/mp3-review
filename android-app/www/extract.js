@@ -21,7 +21,7 @@ const X = {
 };
 const GAP = 0.3;          // silence between Check join passes
 const ZC_WIN = 0.005;     // look this far either side for a zero crossing
-const COL = { a: '#5fb3ff', aDim: '#3b4a5e', y: '#f0b429', st: '#4cc38a', stDim: 'rgba(76,195,138,.32)', en: '#ff7f6e', enDim: 'rgba(255,127,110,.32)' };
+const COL = { a: '#5fb3ff', aDim: '#3b4a5e', y: '#f0b429', st: '#4cc38a', stDim: 'rgba(76,195,138,.62)', en: '#ff7f6e', enDim: 'rgba(255,127,110,.62)' };
 const xc = { mark: $('xMarkWave'), ov: $('xOv'), end: $('xEndWave'), start: $('xStartWave') };
 
 function fmtMs(t) {
@@ -363,7 +363,7 @@ function drawEdge(which) {
   beatGrid(c, a, b, w, top, bot, tx);
   drawRange(c, a, b, 0, w, top, bot - top, (t) => (t < 0 || t > X.dur ? '#202228' : (isEnd ? t <= e : t >= e) ? col : dim));
   // shade the outside half
-  c.fillStyle = 'rgba(11,11,13,.35)';
+  c.fillStyle = 'rgba(11,11,13,.12)';
   if (isEnd) c.fillRect(w / 2, 0, w / 2, h); else c.fillRect(0, 0, w / 2, h);
   c.fillStyle = '#9a9ca5'; c.font = '10px sans-serif'; c.textBaseline = 'top';
   c.textAlign = 'center'; c.fillText(isEnd ? 'AFTER END (not saved)' : 'BEFORE START (not saved)', isEnd ? w * 0.75 : w * 0.25, 26);
@@ -605,6 +605,12 @@ $('xPitchFUp').onclick = () => setSemi(X.semi + 0.1);
 $('xPitchFDn').onclick = () => setSemi(X.semi - 0.1);
 $('xPitchVal').onclick = () => setSemi(0);
 
+// ---------- Normalise toggle (remembered) ----------
+X.normalise = store.get('normalise', false);
+function showNorm() { $('xNorm').classList.toggle('on', X.normalise); $('xNorm').textContent = X.normalise ? 'Norm ✓' : 'Norm'; }
+showNorm();
+$('xNorm').onclick = () => { X.normalise = !X.normalise; store.set('normalise', X.normalise); showNorm(); toast(X.normalise ? 'Normalise on: saved extracts peak at −1 dB' : 'Normalise off', 2000); };
+
 // ---------- Save WAV ----------
 function wavBytes() {
   const b = X.buf, sr = X.sr, ch = Math.min(2, b.numberOfChannels);
@@ -612,6 +618,13 @@ function wavBytes() {
   const r = rate();
   const chans = []; for (let c = 0; c < ch; c++) chans.push(r === 1 ? b.getChannelData(c).subarray(s0, s1) : resample(b.getChannelData(c), s0, n0, r));
   const n = chans[0].length;
+  // Normalise: loudest peak (after any edge fades) to −1 dBFS
+  let gain = 1;
+  if (X.normalise) {
+    let pk = 0;
+    for (const chd of chans) for (let i = 0; i < n; i++) { const a = chd[i] < 0 ? -chd[i] : chd[i]; if (a > pk) pk = a; }
+    if (pk > 1e-6) gain = Math.pow(10, -1 / 20) / pk;
+  }
   const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
   const str = (o, s) => { for (let i = 0; i < s.length; i++) data.setUint8(o + i, s.charCodeAt(i)); };
   str(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE');
@@ -625,7 +638,7 @@ function wavBytes() {
     if (X.fadedStart && i < fs) g = i / fs;
     if (X.fadedEnd && i >= n - fs) g = Math.min(g, (n - 1 - i) / fs);
     for (let c = 0; c < ch; c++) {
-      let v = chans[c][i] * g;
+      let v = chans[c][i] * g * gain;
       // light TPDF dither for 16-bit
       v += (Math.random() - Math.random()) / 65536;
       v = Math.max(-1, Math.min(1, v));
@@ -661,7 +674,9 @@ function toBase64(u8) {
 }
 function tag(t) { const m = Math.floor(t / 60), s = Math.floor(t % 60); return `${m}m${String(s).padStart(2, '0')}s`; }
 function extractName() {
-  const base = (current.title || current.name.replace(/\.[^.]+$/, '')).replace(/[\\/:*?"<>|]/g, '_').trim();
+  // all extracts share one folder, so the artist goes first: "Burial - Archangel (1m19s–1m33s).wav"
+  const t = current.title || current.name.replace(/\.[^.]+$/, '');
+  const base = ((current.artist ? current.artist + ' - ' : '') + t).replace(/[\\/:*?"<>|]/g, '_').trim();
   return `${base} (${tag(X.start)}–${tag(X.end)})${X.semi ? ' ' + semiText() : ''}.wav`;
 }
 $('xSave').onclick = async () => {
@@ -669,8 +684,8 @@ $('xSave').onclick = async () => {
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
     const bytes = wavBytes();
-    const dir = current.path.slice(0, current.path.lastIndexOf('/'));
-    const r = await Lib.writeFile({ dir, name: extractName(), data: toBase64(bytes) });
+    const r = await Lib.writeFile({ dir: xdir(), name: extractName(), data: toBase64(bytes) });
+    noteExtract(r.path, { src: current.path, srcDir: current.path.slice(0, current.path.lastIndexOf('/')), artist: current.artist || '', title: current.title || '', start: X.start, semi: X.semi, savedAt: Date.now() });
     await closeExtract();
     toast(`Saved ${r.name}`, 3500);
   } catch (e) {

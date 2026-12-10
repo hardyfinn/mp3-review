@@ -156,6 +156,7 @@ public class LibraryPlugin extends Plugin {
             o.put("name", f.getName());
             o.put("disc", disc);
             o.put("size", f.length());
+            o.put("modified", f.lastModified());
             out.put(o);
         }
     }
@@ -278,6 +279,7 @@ public class LibraryPlugin extends Plugin {
         getBridge().execute(() -> {
             try {
                 byte[] bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT);
+                new File(dir).mkdirs();
                 File f = new File(dir, name);
                 int dot = name.lastIndexOf('.');
                 String stem = dot < 0 ? name : name.substring(0, dot), ext = dot < 0 ? "" : name.substring(dot);
@@ -291,6 +293,99 @@ public class LibraryPlugin extends Plugin {
             } catch (Exception e) {
                 call.reject("Could not save: " + e.getMessage());
             }
+        });
+    }
+
+    // ---------- Extract library ----------
+    static final java.util.regex.Pattern EXTRACT = java.util.regex.Pattern.compile(
+            "\\(\\d+m\\d+s\u2013\\d+m\\d+s\\)( [+\u2212-][\\d.]+st)?( \\d+)?\\.wav$", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    static void findIn(File dir, int depth, String skip, JSArray out) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (f.getName().startsWith(".")) continue;
+            if (f.isDirectory()) { if (depth < 3 && !f.getName().equalsIgnoreCase(skip)) findIn(f, depth + 1, skip, out); }
+            else if (EXTRACT.matcher(f.getName()).find()) {
+                JSObject o = new JSObject();
+                o.put("path", f.getAbsolutePath()); o.put("name", f.getName());
+                o.put("dir", dir.getAbsolutePath()); o.put("modified", f.lastModified());
+                out.put(o);
+            }
+        }
+    }
+
+    /** Saved extracts anywhere under root (names only, no tags read), skipping the extracts folder itself. */
+    @PluginMethod
+    public void findExtracts(PluginCall call) {
+        String root = call.getString("root"), skip = call.getString("skip", "ZZ Extracts");
+        getBridge().execute(() -> {
+            JSArray out = new JSArray();
+            findIn(new File(root), 1, skip, out);
+            JSObject r = new JSObject(); r.put("files", out); call.resolve(r);
+        });
+    }
+
+    static File unique(File dir, String name) {
+        File f = new File(dir, name);
+        int dot = name.lastIndexOf('.');
+        String stem = dot < 0 ? name : name.substring(0, dot), ext = dot < 0 ? "" : name.substring(dot);
+        for (int n = 2; f.exists(); n++) f = new File(dir, stem + " " + n + ext);
+        return f;
+    }
+
+    static boolean moveTo(File from, File to) {
+        if (from.renameTo(to)) return true;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(from); java.io.FileOutputStream out = new java.io.FileOutputStream(to)) {
+            byte[] buf = new byte[1 << 16]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        } catch (Exception e) { to.delete(); return false; }
+        return from.delete();
+    }
+
+    /** Move a file into toDir (made if needed), keeping its name (or " 2" etc. if taken). */
+    @PluginMethod
+    public void moveFile(PluginCall call) {
+        File from = new File(call.getString("from")), dir = new File(call.getString("toDir"));
+        getBridge().execute(() -> {
+            dir.mkdirs();
+            File to = unique(dir, from.getName());
+            if (!moveTo(from, to)) { call.reject("Could not move " + from.getName()); return; }
+            MediaScannerConnection.scanFile(getContext(), new String[]{from.getAbsolutePath(), to.getAbsolutePath()}, null, null);
+            JSObject r = new JSObject(); r.put("path", to.getAbsolutePath()); r.put("name", to.getName()); call.resolve(r);
+        });
+    }
+
+    /** Rename a file in place. */
+    @PluginMethod
+    public void renameFile(PluginCall call) {
+        File from = new File(call.getString("path"));
+        String name = call.getString("name", "").replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        if (name.isEmpty()) { call.reject("Empty name"); return; }
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".wav")) name += ".wav";
+        if (name.equals(from.getName())) { JSObject r = new JSObject(); r.put("path", from.getAbsolutePath()); r.put("name", name); call.resolve(r); return; }
+        File to = unique(from.getParentFile(), name);
+        if (!from.renameTo(to)) { call.reject("Could not rename"); return; }
+        MediaScannerConnection.scanFile(getContext(), new String[]{from.getAbsolutePath(), to.getAbsolutePath()}, null, null);
+        JSObject r = new JSObject(); r.put("path", to.getAbsolutePath()); r.put("name", to.getName()); call.resolve(r);
+    }
+
+    /** Hand a file to another app (Drive, WhatsApp, a sampler...). */
+    @PluginMethod
+    public void share(PluginCall call) {
+        File f = new File(call.getString("path"));
+        getActivity().runOnUiThread(() -> {
+            try {
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("audio/wav");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(send, f.getName());
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                getActivity().startActivity(chooser);
+                call.resolve();
+            } catch (Exception e) { call.reject("Could not share: " + e.getMessage()); }
         });
     }
 
