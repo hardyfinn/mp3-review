@@ -7,6 +7,9 @@ on:
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,3 +38,12 @@ jobs:
         with:
           name: mp3-review-apk
           path: android-app/MP3-Review-*-android.apk
+      - name: Publish APK as a release (download it on the phone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep versionName android/app/build.gradle | sed -E 's/.*"(.*)".*/\1/')
+          TAG="android-v$V"
+          gh release delete "$TAG" --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create "$TAG" "MP3-Review-$V-android.apk" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "MP3 Review $V for Android" --notes "Open this page on the phone and tap the .apk file to install."
