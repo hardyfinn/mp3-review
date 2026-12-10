@@ -1,0 +1,46 @@
+{
+  "name": "mp3-review",
+  "version": "1.1.0",
+  "description": "Quick keep/delete review of audio files",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac zip --arm64"
+  },
+  "keywords": [],
+  "author": "Hardy",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "music-metadata": "^7.14.0"
+  },
+  "productName": "MP3 Review",
+  "build": {
+    "appId": "com.haer.mp3review",
+    "productName": "MP3 Review",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "aiff.js",
+      "index.html",
+      "style.css",
+      "node_modules/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "identity": null
+    }
+  }
+}

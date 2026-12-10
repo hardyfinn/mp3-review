@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>MP3 Review</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- ===== Access screen ===== -->
+<section id="accessScreen" class="screen hidden">
+  <div class="access">
+    <h1>MP3 Review</h1>
+    <p>To list your music folders and move files to the bin, this app needs access to all files on the phone.</p>
+    <p class="muted">Android will open a settings page. Turn on <b>Allow access to manage all files</b>, then press back.</p>
+    <button id="grantBtn" class="bigbtn blue">Allow file access</button>
+  </div>
+</section>
+
+<!-- ===== Folder screen ===== -->
+<section id="folderScreen" class="screen hidden">
+  <header class="fh">
+    <div class="fh-row"><b id="rootName">Music</b><button id="binPill2" class="pill d">Bin 0</button></div>
+    <div id="folderSummary" class="muted">Loading…</div>
+  </header>
+  <div id="carryOn" class="cont hidden"><span>CARRY ON WHERE YOU LEFT OFF</span><b id="carryName"></b></div>
+  <div id="folderList" class="scroll"></div>
+</section>
+
+<!-- ===== Review screen ===== -->
+<section id="reviewScreen" class="screen hidden">
+  <header class="top">
+    <div class="folder"><b id="folderName">Folder</b><span id="folderInfo"></span></div>
+    <button id="foldersBtn" class="pill">Folders</button>
+    <button id="binPill" class="pill d">Bin 0</button>
+  </header>
+  <div class="now">
+    <div id="nowTitle" class="title">&nbsp;</div>
+    <div id="nowArtist" class="artist">&nbsp;</div>
+    <div id="nowFile" class="file">&nbsp;</div>
+    <div class="badges"><span id="skimBadge" class="b s hidden">SKIM 30s</span><span id="nowStatus" class="b u">UNREVIEWED</span></div>
+  </div>
+  <div id="waveWrap"><canvas id="wave"></canvas><div id="waveMsg" class="wave-msg"></div></div>
+  <div class="time"><b id="tNow">0:00</b><span class="muted">tap waveform to jump</span><span id="tDur">0:00</span></div>
+  <div class="grid fw">
+    <button data-skip="5">+5</button><button data-skip="10">+10</button><button data-skip="30">+30</button>
+  </div>
+  <div class="grid bk">
+    <button data-skip="-5">−5</button><button data-skip="-10">−10</button><button data-skip="-30">−30</button>
+  </div>
+  <div class="tr">
+    <button id="startBtn">⏮ Start</button>
+    <button id="playBtn">⏸ Pause</button>
+    <button id="skimBtn">Skim</button>
+    <button id="undoBtn">↶ Undo</button>
+  </div>
+  <div class="kd">
+    <button id="keepBtn" class="keep">✓ Keep</button>
+    <button id="delBtn" class="del">✕ Delete</button>
+  </div>
+  <div class="lh">
+    <button data-sort="num" class="on">#</button>
+    <button data-sort="title">TITLE</button>
+    <button data-sort="artist">ARTIST</button>
+    <button data-sort="dur">TIME</button>
+    <span class="sp"></span>
+    <button data-f="all" class="f on">ALL</button>
+    <button data-f="todo" class="f">TO GO</button>
+    <button data-f="del" class="f">BIN</button>
+  </div>
+  <div id="list" class="scroll"></div>
+  <footer class="bot">
+    <button id="trashBtn" class="bin" disabled>Move 0 to bin</button>
+    <button id="clearBtn" class="clr">Clear list</button>
+  </footer>
+</section>
+
+<!-- ===== Bin sheet ===== -->
+<section id="binSheet" class="sheet hidden">
+  <div class="sheet-head"><b>Queued for the bin</b><button id="binClose" class="pill">Close</button></div>
+  <p class="muted small">Untick anything you want to keep. Nothing moves until you press the red button, and Android asks you to confirm.</p>
+  <div id="binList" class="scroll"></div>
+  <footer class="bot one"><button id="binTrashBtn" class="bin">Move 0 to bin</button></footer>
+</section>
+
+<div id="toast" class="toast hidden"><span id="toastText"></span><button id="toastBtn" class="pill hidden">Stop</button></div>
+<audio id="audio" preload="auto"></audio>
+<script src="app.js"></script>
+</body>
+</html>

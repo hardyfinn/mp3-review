@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+<title>MP3 Review</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header id="now">
+    <div class="now-text">
+      <div id="nowTitle" class="now-title">Drop files or folders anywhere</div>
+      <div id="nowArtist" class="now-artist">&nbsp;</div>
+      <div id="nowFile" class="now-file">&nbsp;</div>
+    </div>
+    <div class="now-right">
+      <div class="badges"><div id="skimBadge" class="badge skim hidden">SKIM 20s</div><div id="nowStatus" class="badge hidden"></div></div>
+      <div id="nowTime" class="now-time">0:00 / 0:00</div>
+      <div id="nowInfo" class="now-info">&nbsp;</div>
+    </div>
+  </header>
+
+  <div id="waveWrap">
+    <canvas id="wave"></canvas>
+    <div id="waveMsg" class="wave-msg"></div>
+  </div>
+
+  <main>
+    <aside id="listPane">
+      <div class="list-head">
+        <div class="counts" id="counts">No files</div>
+        <div class="filter" id="filter">
+          <button data-f="all" class="on">All</button>
+          <button data-f="todo">Unreviewed</button>
+          <button data-f="del">Delete queue</button>
+        </div>
+      </div>
+      <div class="cols">
+        <span class="c-del" data-sort="del" title="Sort by status: delete queue first">Del</span>
+        <span class="c-num" data-sort="num" title="Sort by the order files were dropped in">#</span>
+        <span class="c-artist" data-sort="artist" title="Sort by artist">Artist</span>
+        <span class="c-title" data-sort="title" title="Sort by title">Title</span>
+        <span class="c-dur" data-sort="dur" title="Sort by length">Time</span>
+      </div>
+      <div id="list">
+        <div id="empty" class="empty">
+          <div class="empty-big">Drop mp3s or folders here</div>
+          <div class="empty-small">mp3, wav, aiff, flac, m4a, ogg. Folders are searched all the way down.</div>
+        </div>
+      </div>
+    </aside>
+
+    <section id="side">
+      <h2>Keys</h2>
+      <dl class="keys">
+        <dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>Forward 5, 10, 20, 30, 40, 50 s</dd>
+        <dt><kbd>Z</kbd>–<kbd>N</kbd></dt><dd>Forward, same steps</dd>
+        <dt><kbd>Q</kbd>–<kbd>Y</kbd></dt><dd>Back, same steps</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back / forward 5 s</dd>
+        <dt><kbd>A</kbd></dt><dd>Skim on/off: play 4 s, jump <b id="skimLen">20 s</b> (last skip used)</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Back to start of track</dd>
+        <dt><kbd>D</kbd></dt><dd>Queue for delete, next</dd>
+        <dt><kbd>K</kbd></dt><dd>Keep, next</dd>
+        <dt><kbd>U</kbd></dt><dd>Undo last mark</dd>
+        <dt><kbd>Space</kbd></dt><dd>Play / pause</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Previous / next track</dd>
+      </dl>
+      <p class="hint">Click the waveform to jump. Click a track to play it. Click a column title to sort, again to reverse. Tick the box to queue or unqueue a file.</p>
+      <p class="hint">Nothing is deleted until you press the red button. Files go to the Trash.</p>
+    </section>
+  </main>
+
+  <footer>
+    <button id="trashBtn" class="big danger" disabled>Move queued files to Trash</button>
+    <button id="clearBtn" class="big" disabled>Clear list</button>
+  </footer>
+
+  <div id="toast" class="toast hidden"></div>
+  <div id="dropOverlay" class="drop-overlay hidden"><div>Drop to add</div></div>
+
+  <audio id="audio" preload="auto"></audio>
+  <script src="renderer.js"></script>
+</body>
+</html>

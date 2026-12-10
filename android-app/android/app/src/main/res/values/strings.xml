@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MP3 Review</string>
+    <string name="title_activity_main">MP3 Review</string>
+    <string name="package_name">com.haer.mp3review</string>
+    <string name="custom_url_scheme">com.haer.mp3review</string>
+</resources>

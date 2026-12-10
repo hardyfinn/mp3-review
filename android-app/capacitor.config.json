@@ -1,0 +1,6 @@
+{
+  "appId": "com.haer.mp3review",
+  "appName": "MP3 Review",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
