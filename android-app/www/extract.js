@@ -17,6 +17,7 @@ const X = {
   src: null, playT0: 0, playing: false,
   join: false, lead: 2, joinTimer: 0, joinNext: 0, joinPass: null,
   wasPlaying: false, resumeAt: 0,
+  semi: 0,                              // pitch in semitones (varispeed: speed and pitch together)
 };
 const GAP = 0.3;          // silence between Check join passes
 const ZC_WIN = 0.005;     // look this far either side for a zero crossing
@@ -42,6 +43,7 @@ async function openExtract() {
   X.buf = curBuf; X.sr = curBuf.sampleRate; X.dur = curBuf.duration;
   prepMono();
   detectBeats();
+  setSemi(0);
   X.snap = false;          // Hardy: snap to beats starts off; tap the button to turn it on
   X.start = 0; X.end = Math.min(X.dur, 8);
   $('xTitle').textContent = current.title || current.name;
@@ -171,12 +173,12 @@ function enterMark(from) {
 }
 function markPos() {
   if (!X.mPlaying || !audioCtx) return X.mPos;
-  return Math.min(X.dur, X.mFrom + (audioCtx.currentTime - X.mT0));
+  return Math.min(X.dur, X.mFrom + (audioCtx.currentTime - X.mT0) * rate());
 }
 function startMarkPlay(from) {
   stopMarkPlay();
   const c = ctx(), src = c.createBufferSource();
-  src.buffer = X.buf; src.connect(c.destination);
+  src.buffer = X.buf; src.playbackRate.value = rate(); src.connect(c.destination);
   src.start(0, from);
   src.onended = () => { if (X.mSrc === src) { X.mPos = X.dur; X.mSrc = null; X.mPlaying = false; updateMarkUi(); drawMark(); } };
   X.mSrc = src; X.mT0 = c.currentTime; X.mFrom = from; X.mPos = from; X.mPlaying = true;
@@ -209,7 +211,7 @@ function updateMarkUi() {
 }
 $('xMarkBtn').onclick = () => {
   // what you hear now left the speaker outputLatency ago
-  const lat = X.mPlaying && audioCtx ? (audioCtx.outputLatency || audioCtx.baseLatency || 0) : 0;
+  const lat = X.mPlaying && audioCtx ? (audioCtx.outputLatency || audioCtx.baseLatency || 0) * rate() : 0;
   const t = Math.max(0, markPos() - lat);
   if (X.mStart == null) {
     X.mStart = edge(t, 'start');
@@ -293,7 +295,7 @@ $('xZoomIn').onclick = () => zoom(0.5);
 $('xZoomOut').onclick = () => zoom(2);
 function updateSnapBtn() {
   $('xSnap').classList.toggle('on', X.snap);
-  $('xSnap').textContent = X.period ? (X.snap ? `Snap to beats · ${Math.round(X.bpm)} BPM` : `Snap to beats: off · ${Math.round(X.bpm)} BPM`) : 'No beat found';
+  $('xSnap').textContent = X.period ? (X.snap ? `Snap to beats · ${Math.round(X.bpm * rate())} BPM` : `Snap to beats: off · ${Math.round(X.bpm * rate())} BPM`) : 'No beat found';
 }
 $('xSnap').onclick = () => {
   if (!X.period) { toast('No steady beat found in this track'); return; }
@@ -372,8 +374,8 @@ function drawEdge(which) {
 function playheadFor(which) {
   if (!audioCtx) return null;
   if (X.join && X.joinPass) {
-    const jp = X.joinPass, el = audioCtx.currentTime - jp.t0;
-    if (el < 0 || el > jp.len - GAP) return null;
+    const jp = X.joinPass, el = (audioCtx.currentTime - jp.t0) * jp.rate;
+    if (el < 0 || el > jp.len - GAP * jp.rate) return null;
     if (el < jp.joinAt) return which === 'end' ? X.end - jp.lead + el : null;
     return which === 'start' ? X.start + (el - jp.joinAt) : null;
   }
@@ -463,7 +465,7 @@ function stopPreview() {
 function startPreview() {
   if (X.src) { try { X.src.onended = null; X.src.stop(); } catch {} X.src = null; }
   const c = ctx(), src = c.createBufferSource();
-  src.buffer = X.buf; src.loop = true; src.loopStart = X.start; src.loopEnd = X.end;
+  src.buffer = X.buf; src.loop = true; src.loopStart = X.start; src.loopEnd = X.end; src.playbackRate.value = rate();
   src.connect(c.destination);
   src.start(0, X.start);
   X.src = src; X.playT0 = c.currentTime; X.playing = true;
@@ -472,7 +474,7 @@ function startPreview() {
 }
 function previewPos() {
   if (!X.src || !audioCtx) return null;
-  const el = audioCtx.currentTime - X.playT0, len = X.end - X.start;
+  const el = (audioCtx.currentTime - X.playT0) * rate(), len = X.end - X.start;
   return X.start + (el % len);
 }
 function animate() { if (!X.playing || X.join || !isOpen()) return; drawEdge('end'); drawEdge('start'); requestAnimationFrame(animate); }
@@ -495,7 +497,7 @@ function buildPass() {
   const lead = Math.min(X.lead, X.end - X.start);
   const e1 = Math.round(X.end * sr), e0 = Math.max(0, e1 - Math.round(lead * sr));
   const s0 = Math.round(X.start * sr), s1 = Math.min(b.length, s0 + Math.round(lead * sr));
-  const gap = Math.round(GAP * sr);
+  const gap = Math.round(GAP * sr * rate());
   const out = ctx().createBuffer(ch, (e1 - e0) + (s1 - s0) + gap, sr);
   const fs = Math.round(0.0015 * sr);
   for (let c = 0; c < ch; c++) {
@@ -518,10 +520,11 @@ function startJoin() {
 }
 function schedulePass() {
   const c = ctx(), p = buildPass();
-  const src = c.createBufferSource(); src.buffer = p.buf; src.connect(c.destination);
+  const r = rate();
+  const src = c.createBufferSource(); src.buffer = p.buf; src.playbackRate.value = r; src.connect(c.destination);
   src.start(X.joinNext);
-  X.joinPass = { src, t0: X.joinNext, ...p };
-  X.joinNext += p.len;
+  X.joinPass = { src, t0: X.joinNext, rate: r, ...p };
+  X.joinNext += p.len / r;
   clearTimeout(X.joinTimer);
   X.joinTimer = setTimeout(schedulePass, Math.max(10, (X.joinNext - c.currentTime - 0.15) * 1000));
   X.playing = true;
@@ -564,17 +567,49 @@ function drawRange(c, a, b, x0, w, top, h, colourFn) {
   }
 }
 
+// ---------- Pitch (varispeed) ----------
+function rate() { return Math.pow(2, X.semi / 12); }
+function semiText() {
+  const v = Math.round(X.semi * 10) / 10;
+  const t = Number.isInteger(v) ? String(Math.abs(v)) : Math.abs(v).toFixed(1);
+  return (v > 0 ? '+' : v < 0 ? '−' : '') + t + 'st';
+}
+function setSemi(v) {
+  v = Math.max(-12, Math.min(12, Math.round(v * 10) / 10));
+  if (v === X.semi) return;
+  const now = audioCtx ? audioCtx.currentTime : 0;
+  // keep the play positions continuous across the change
+  if (X.mSrc && X.mPlaying) { X.mFrom = markPos(); X.mT0 = now; }
+  const pp = X.src ? previewPos() : null;
+  X.semi = v;
+  const r = rate();
+  if (X.mSrc) X.mSrc.playbackRate.value = r;
+  if (X.src && pp != null) { X.src.playbackRate.value = r; X.playT0 = now - (pp - X.start) / r; }
+  // Check join picks it up on the next pass
+  $('xPitchVal').textContent = X.semi ? semiText().replace('st', ' st') : '0 st';
+  document.querySelector('.pgrp').classList.toggle('on', !!X.semi);
+  updateSnapBtn();
+}
+const frac = () => Math.abs(X.semi - Math.round(X.semi)) > 1e-6;
+$('xPitchUp').onclick = () => setSemi(frac() ? Math.ceil(X.semi) : X.semi + 1);
+$('xPitchDn').onclick = () => setSemi(frac() ? Math.floor(X.semi) : X.semi - 1);
+$('xPitchFUp').onclick = () => setSemi(X.semi + 0.1);
+$('xPitchFDn').onclick = () => setSemi(X.semi - 0.1);
+$('xPitchVal').onclick = () => setSemi(0);
+
 // ---------- Save WAV ----------
 function wavBytes() {
   const b = X.buf, sr = X.sr, ch = Math.min(2, b.numberOfChannels);
-  const s0 = Math.round(X.start * sr), s1 = Math.round(X.end * sr), n = s1 - s0;
+  const s0 = Math.round(X.start * sr), s1 = Math.round(X.end * sr), n0 = s1 - s0;
+  const r = rate();
+  const chans = []; for (let c = 0; c < ch; c++) chans.push(r === 1 ? b.getChannelData(c).subarray(s0, s1) : resample(b.getChannelData(c), s0, n0, r));
+  const n = chans[0].length;
   const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
   const str = (o, s) => { for (let i = 0; i < s.length; i++) data.setUint8(o + i, s.charCodeAt(i)); };
   str(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE');
   str(12, 'fmt '); data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
   data.setUint32(24, sr, true); data.setUint32(28, sr * ch * 2, true); data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true);
   str(36, 'data'); data.setUint32(40, n * ch * 2, true);
-  const chans = []; for (let c = 0; c < ch; c++) chans.push(b.getChannelData(c));
   const fs = Math.round(0.0015 * sr);
   let o = 44;
   for (let i = 0; i < n; i++) {
@@ -582,7 +617,7 @@ function wavBytes() {
     if (X.fadedStart && i < fs) g = i / fs;
     if (X.fadedEnd && i >= n - fs) g = Math.min(g, (n - 1 - i) / fs);
     for (let c = 0; c < ch; c++) {
-      let v = chans[c][s0 + i] * g;
+      let v = chans[c][i] * g;
       // light TPDF dither for 16-bit
       v += (Math.random() - Math.random()) / 65536;
       v = Math.max(-1, Math.min(1, v));
@@ -590,6 +625,26 @@ function wavBytes() {
     }
   }
   return new Uint8Array(data.buffer);
+}
+// Windowed-sinc (Lanczos, a = 8) resampler for varispeed: reads src from s0 at `rate` samples per output sample.
+// When speeding up (rate > 1) the kernel is widened so it also filters out what would alias.
+function resample(src, s0, n, rate) {
+  const m = Math.max(1, Math.floor(n / rate)), out = new Float32Array(m);
+  const A = 8, sc = Math.max(1, rate), half = Math.ceil(A * sc), len = src.length;
+  const sinc = (x) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
+  for (let j = 0; j < m; j++) {
+    const pos = s0 + j * rate, i0 = Math.floor(pos);
+    let acc = 0, wsum = 0;
+    for (let i = i0 - half + 1; i <= i0 + half; i++) {
+      const x = (pos - i) / sc;
+      if (x <= -A || x >= A) continue;
+      const w = sinc(x) * sinc(x / A);
+      const v = i >= 0 && i < len ? src[i] : 0;
+      acc += v * w; wsum += w;
+    }
+    out[j] = wsum ? acc / wsum : 0;
+  }
+  return out;
 }
 function toBase64(u8) {
   let s = ''; const CH = 0x8000;
@@ -599,7 +654,7 @@ function toBase64(u8) {
 function tag(t) { const m = Math.floor(t / 60), s = Math.floor(t % 60); return `${m}m${String(s).padStart(2, '0')}s`; }
 function extractName() {
   const base = (current.title || current.name.replace(/\.[^.]+$/, '')).replace(/[\\/:*?"<>|]/g, '_').trim();
-  return `${base} (${tag(X.start)}–${tag(X.end)}).wav`;
+  return `${base} (${tag(X.start)}–${tag(X.end)})${X.semi ? ' ' + semiText() : ''}.wav`;
 }
 $('xSave').onclick = async () => {
   const btn = $('xSave'); if (btn.disabled) return;

@@ -34,7 +34,7 @@ const skim = { on: false, segStart: 0, segs: [] };
 const undoStack = [];
 let loadToken = 0, peaks = null, peakDur = 0, blobUrl = null, audioCtx = null;
 let curBuf = null;        // decoded audio of the current track (used by the extract page)
-const EXTRACT_RE = /\(\d+m\d+s–\d+m\d+s\)( \d+)?\.wav$/i;
+const EXTRACT_RE = /\(\d+m\d+s–\d+m\d+s\)( [+−-][\d.]+st)?( \d+)?\.wav$/i;
 
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
