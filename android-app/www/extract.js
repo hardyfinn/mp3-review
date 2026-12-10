@@ -209,10 +209,18 @@ function updateMarkUi() {
     : 'Tap <b>MARK START</b> as the bit you want begins.' + (X.snap ? '<br>Taps snap to the nearest beat.' : '<br>Taps snap to a zero crossing.');
   $('xSub').textContent = [current && current.artist, fmt(X.dur), X.bpm ? Math.round(X.bpm) + ' BPM' : ''].filter(Boolean).join(' · ');
 }
-$('xMarkBtn').onclick = () => {
+// Tap timing: the mark fires on finger DOWN (not lift), and lands TAP_OFF earlier to make up for
+// reaction + touch latency (Hardy found taps ~0.1 s late). Adjustable on screen, remembered.
+let tapOff = store.get('tapOffMs', 50);
+function showTapOff() { $('xTapVal').textContent = `−${tapOff} ms`; }
+showTapOff();
+$('xTapDn').onclick = () => { tapOff = Math.max(0, tapOff - 10); store.set('tapOffMs', tapOff); showTapOff(); };
+$('xTapUp').onclick = () => { tapOff = Math.min(300, tapOff + 10); store.set('tapOffMs', tapOff); showTapOff(); };
+$('xMarkBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); doMark(); });
+function doMark() {
   // what you hear now left the speaker outputLatency ago
   const lat = X.mPlaying && audioCtx ? (audioCtx.outputLatency || audioCtx.baseLatency || 0) * rate() : 0;
-  const t = Math.max(0, markPos() - lat);
+  const t = Math.max(0, markPos() - lat - (X.mPlaying ? (tapOff / 1000) * rate() : 0));
   if (X.mStart == null) {
     X.mStart = edge(t, 'start');
     updateMarkUi(); drawMark();
@@ -228,7 +236,7 @@ $('xMarkBtn').onclick = () => {
   X.start = X.mStart; X.end = e;
   edge(X.start, 'start'); // refresh the faded flag for the start
   enterEdit();
-};
+}
 $('xRemark').onclick = () => enterMark(X.start - 2);
 
 function drawMark() {
@@ -251,7 +259,7 @@ function drawMark() {
     }
   }
   c.fillStyle = '#fff'; c.fillRect(Math.round(w / 2) - 1, 0, 3, h);
-  c.font = '11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'top'; c.fillText(fmtMs(pos) + (X.mPlaying ? ' ▶' : ' ❚❚'), w / 2 + 6, 6);
+  c.font = '11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'top'; c.fillText(fmtMs(pos) + (X.mPlaying ? ' ▶' : ' ❚❚'), w / 2 + 6, 26);
 }
 // tap or drag the scrolling waveform to move the play position
 (function () {
