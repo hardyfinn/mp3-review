@@ -42,7 +42,7 @@ async function openExtract() {
   X.buf = curBuf; X.sr = curBuf.sampleRate; X.dur = curBuf.duration;
   prepMono();
   detectBeats();
-  X.snap = !!X.period;
+  X.snap = false;          // Hardy: snap to beats starts off; tap the button to turn it on
   X.start = 0; X.end = Math.min(X.dur, 8);
   $('xTitle').textContent = current.title || current.name;
   updateSnapBtn();
@@ -293,7 +293,7 @@ $('xZoomIn').onclick = () => zoom(0.5);
 $('xZoomOut').onclick = () => zoom(2);
 function updateSnapBtn() {
   $('xSnap').classList.toggle('on', X.snap);
-  $('xSnap').textContent = X.period ? (X.snap ? `Snap to beats · ${Math.round(X.bpm)} BPM` : 'Snap off') : 'No beat found';
+  $('xSnap').textContent = X.period ? (X.snap ? `Snap to beats · ${Math.round(X.bpm)} BPM` : `Snap to beats: off · ${Math.round(X.bpm)} BPM`) : 'No beat found';
 }
 $('xSnap').onclick = () => {
   if (!X.period) { toast('No steady beat found in this track'); return; }
