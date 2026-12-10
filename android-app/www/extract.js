@@ -286,6 +286,7 @@ function enterEdit() {
   // window wide enough to see a couple of beats either side of each edge
   X.span = Math.min(X.dur, X.period ? X.period * 4 : 3);
   setMode('edit');
+  startPreview();   // Hardy: the loop plays straight away after marking
 }
 function setStart(t) { X.start = edge(Math.max(0, Math.min(t, X.end - 0.05)), 'start'); afterEdit(); }
 function setEnd(t) { X.end = edge(Math.min(X.dur, Math.max(t, X.start + 0.05)), 'end'); afterEdit(); }
