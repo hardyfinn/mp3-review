@@ -258,6 +258,42 @@ public class LibraryPlugin extends Plugin {
         });
     }
 
+    // ---------- Orientation ----------
+    @PluginMethod
+    public void setLandscape(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        getActivity().runOnUiThread(() -> getActivity().setRequestedOrientation(on
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+        call.resolve();
+    }
+
+    // ---------- Save extract ----------
+    /** Writes base64 data to dir/name, adding " 2", " 3"... if the name is taken. Returns the final path. */
+    @PluginMethod
+    public void writeFile(PluginCall call) {
+        String dir = call.getString("dir");
+        String name = call.getString("name");
+        String data = call.getString("data");
+        getBridge().execute(() -> {
+            try {
+                byte[] bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT);
+                File f = new File(dir, name);
+                int dot = name.lastIndexOf('.');
+                String stem = dot < 0 ? name : name.substring(0, dot), ext = dot < 0 ? "" : name.substring(dot);
+                for (int n = 2; f.exists(); n++) f = new File(dir, stem + " " + n + ext);
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) { out.write(bytes); }
+                MediaScannerConnection.scanFile(getContext(), new String[]{f.getAbsolutePath()}, null, null);
+                JSObject r = new JSObject();
+                r.put("path", f.getAbsolutePath());
+                r.put("name", f.getName());
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("Could not save: " + e.getMessage());
+            }
+        });
+    }
+
     // ---------- Keep alive ----------
     @PluginMethod
     public void keepAlive(PluginCall call) {

@@ -47,6 +47,7 @@
     <button id="playBtn">⏸ Pause</button>
     <button id="skimBtn">Skim</button>
     <button id="undoBtn">↶ Undo</button>
+    <button id="extractBtn" class="x">✂ Extract</button>
   </div>
   <div class="kd">
     <button id="keepBtn" class="keep">✓ Keep</button>
@@ -75,6 +76,40 @@
   </footer>
 </section>
 
+<!-- ===== Save extract (landscape) ===== -->
+<section id="extractScreen" class="screen hidden">
+  <header class="xtop">
+    <div class="t"><b id="xTitle"></b><span id="xSub"></span></div>
+    <button id="xSnap" class="pill on">Snap to beats</button>
+    <button id="xZoomOut" class="pill">Zoom −</button>
+    <button id="xZoomIn" class="pill">Zoom +</button>
+    <button id="xBack" class="pill">✕ Back</button>
+  </header>
+  <div id="xMain" class="xmain">
+    <div class="ov"><canvas id="xOv"></canvas></div>
+    <div class="xwv"><canvas id="xWave"></canvas><div id="xMsg" class="wave-msg"></div></div>
+  </div>
+  <div id="xJoin" class="xmain hidden">
+    <div class="jlab"><div>◀ LAST <span class="jl">2</span> s BEFORE END</div><div>FIRST <span class="jl">2</span> s AFTER START ▶</div></div>
+    <div class="xwv"><canvas id="xJoinWave"></canvas></div>
+  </div>
+  <div class="xctrl">
+    <div class="grp"><small>START</small><button class="nb" data-nudge="start" data-dir="-1">−</button><b id="xStart">0:00.00</b><button class="nb" data-nudge="start" data-dir="1">+</button></div>
+    <div class="grp"><small>END</small><button class="nb" data-nudge="end" data-dir="-1">−</button><b id="xEnd">0:00.00</b><button class="nb" data-nudge="end" data-dir="1">+</button></div>
+    <div class="len"><b id="xLen">0.00 s</b><span id="xBeats"></span></div>
+    <div id="xPlayGroup" class="row2">
+      <button id="xPlay" class="big play">▶ Play</button>
+      <button id="xLoop" class="big loopb on">⟳ Loop</button>
+      <button id="xCheck" class="big chk">Check join</button>
+    </div>
+    <div id="xJoinGroup" class="row2 hidden">
+      <div class="seg" id="xLead"><button data-l="1">1 s</button><button data-l="2" class="s">2 s</button><button data-l="4">4 s</button></div>
+      <button id="xStopCheck" class="big loopb on">■ Stop</button>
+    </div>
+    <button id="xSave" class="big save">⤓ Save</button>
+  </div>
+</section>
+
 <!-- ===== Bin sheet ===== -->
 <section id="binSheet" class="sheet hidden">
   <div class="sheet-head"><b>Queued for the bin</b><button id="binClose" class="pill">Close</button></div>
@@ -86,5 +121,6 @@
 <div id="toast" class="toast hidden"><span id="toastText"></span><button id="toastBtn" class="pill hidden">Stop</button></div>
 <audio id="audio" preload="auto"></audio>
 <script src="app.js"></script>
+<script src="extract.js"></script>
 </body>
 </html>

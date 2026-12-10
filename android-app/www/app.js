@@ -33,6 +33,8 @@ const SKIM_PLAY = 4;
 const skim = { on: false, segStart: 0, segs: [] };
 const undoStack = [];
 let loadToken = 0, peaks = null, peakDur = 0, blobUrl = null, audioCtx = null;
+let curBuf = null;        // decoded audio of the current track (used by the extract page)
+const EXTRACT_RE = /\(\d+m\d+s–\d+m\d+s\)( \d+)?\.wav$/i;
 
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
@@ -50,7 +52,7 @@ function toast(msg, ms = 2200) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), ms);
 }
 function show(id) {
-  for (const s of ['accessScreen', 'folderScreen', 'reviewScreen']) $(s).classList.toggle('hidden', s !== id);
+  for (const s of ['accessScreen', 'folderScreen', 'reviewScreen', 'extractScreen']) $(s).classList.toggle('hidden', s !== id);
   if (id === 'reviewScreen') requestAnimationFrame(drawWave);
 }
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -134,6 +136,7 @@ async function openFolder(f) {
     const all = await Lib.scanFolder({ path: f.path });
     r = { files: all.files.filter((x) => !x.disc), discs: [] };
   } else r = await Lib.scanFolder({ path: f.path });
+  r.files = r.files.filter((x) => !EXTRACT_RE.test(x.name)); // saved extracts are not reviewed
   tracks = r.files.map((x, i) => ({ ...x, num: i + 1, artist: '', title: '', duration: 0, bitrate: 0, el: null }));
   discs = r.discs;
   current = null; undoStack.length = 0;
@@ -318,7 +321,7 @@ async function select(t) {
   if (prev) updateRow(prev);
   updateRow(t); scrollToCurrent(); updateNow();
   const token = ++loadToken;
-  peaks = null; peakDur = 0; $('waveMsg').textContent = 'Loading…'; drawWave();
+  peaks = null; peakDur = 0; curBuf = null; $('waveMsg').textContent = 'Loading…'; drawWave();
   let buf;
   try {
     const res = await fetch(fileUrl(t.path));
@@ -331,10 +334,10 @@ async function select(t) {
   audio.src = blobUrl; audio.currentTime = 0;
   audio.play().catch(() => {});
   try {
-    audioCtx = audioCtx || new AudioContext();
+    audioCtx = audioCtx || new AudioContext({ sampleRate: 44100 });
     const decoded = await audioCtx.decodeAudioData(buf.slice(0));
     if (token !== loadToken) return;
-    peaks = computePeaks(decoded, 1600); peakDur = decoded.duration;
+    peaks = computePeaks(decoded, 1600); peakDur = decoded.duration; curBuf = decoded;
     if (!t.duration) { t.duration = decoded.duration; updateRow(t); }
     $('waveMsg').textContent = '';
   } catch { if (token === loadToken) $('waveMsg').textContent = 'No waveform for this file'; }
@@ -357,7 +360,7 @@ function stopAudio() {
   loadToken++;
   audio.pause(); audio.removeAttribute('src'); audio.load();
   if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
-  peaks = null; peakDur = 0;
+  peaks = null; peakDur = 0; curBuf = null;
 }
 function seekTo(t) {
   if (!current || !isFinite(audio.duration)) return;
