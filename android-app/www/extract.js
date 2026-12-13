@@ -33,8 +33,9 @@ function ctx() { audioCtx = audioCtx || new AudioContext({ sampleRate: 44100 });
 const isOpen = () => !$('extractScreen').classList.contains('hidden');
 
 // ---------- Open / close ----------
-$('extractBtn').onclick = openExtract;
-async function openExtract() {
+$('extractBtn').onclick = () => openExtract();
+// brk = {start, end} opens straight into fine-tune with that drum break looped, snapped to whole bars.
+async function openExtract(brk) {
   if (!current) return;
   if (!curBuf) { toast('Wait for the waveform to load first'); return; }
   X.wasPlaying = !audio.paused; X.resumeAt = audio.currentTime;
@@ -50,7 +51,31 @@ async function openExtract() {
   updateSnapBtn();
   try { await Lib.setLandscape({ on: true }); } catch {}
   show('extractScreen');
-  enterMark(X.resumeAt);
+  if (brk && brk.end > brk.start) openOnBreak(brk); else enterMark(X.resumeAt);
+}
+function openOnBreak(brk) {
+  let s = brk.start, e = brk.end;
+  const loc = localBeat(s, e);
+  if (loc) {
+    s = loc.first;
+    // breaks are nearly always 1, 2, 4 or 8 bars, and the finder tends to trim the edges a little
+    const bar = 4 * loc.period, raw = (e - s) / bar;
+    const bars = [1, 2, 4, 8, 16].reduce((p, q) => (Math.abs(Math.log2(q / raw)) < Math.abs(Math.log2(p / raw)) ? q : p), 1);
+    e = Math.min(X.dur, s + bars * bar);
+    e = loc.onsetNear(e, 0.06);
+    X.brkBars = bars; X.brkBpm = 60 / loc.period;
+    // use the break's own tempo for the beat nudges and the header
+    X.period = loc.period; X.bpm = X.brkBpm; X.beat0 = s; updateSnapBtn();
+  } else if (X.period) {
+    s = nearestBeat(s);
+    const bar = 4 * X.period, bars = Math.max(1, Math.round((e - s) / bar));
+    e = Math.min(X.dur, s + bars * bar);
+    X.brkBars = bars; X.brkBpm = X.bpm;
+  } else X.brkBars = 0;
+  stopMarkPlay(); X.mStart = null;
+  X.start = edge(s, 'start'); X.end = edge(e, 'end');
+  enterEdit();
+  toast(X.brkBars ? `Break: ${X.brkBars} bar${X.brkBars === 1 ? '' : 's'} at ${Math.round(X.brkBpm)} BPM` : 'Break looped', 2500);
 }
 async function closeExtract() {
   stopMarkPlay(); stopPreview(); stopJoin();
@@ -138,6 +163,42 @@ function nearestBeat(t) {
   if (!X.period) return t;
   const k = Math.round((t - X.beat0) / X.period);
   return Math.min(X.dur, Math.max(0, X.beat0 + k * X.period));
+}
+
+// Tempo and first hit measured inside a drum break only (clean drums give a much steadier reading
+// than the whole track). Returns {period, first, onsetNear(t, win)} or null.
+function localBeat(a, b) {
+  const m = X.mono, sr = X.sr, hop = 256, fps = sr / hop;
+  const i0 = Math.max(0, Math.floor((a - 0.5) * sr)), i1 = Math.min(m.length, Math.floor((b + 0.5) * sr));
+  const n = Math.floor((i1 - i0) / hop);
+  if (n < fps * 2) return null;
+  const env = new Float32Array(n); let prev = 0;
+  for (let j = 0; j < n; j++) {
+    let e = 0; const o = i0 + j * hop;
+    for (let i = 0; i < hop; i++) { const v = m[o + i]; e += v * v; }
+    e = Math.sqrt(e / hop); env[j] = Math.max(0, e - prev); prev = e;
+  }
+  const ac = (lag) => { let s = 0; for (let j = 0; j + lag < n; j++) s += env[j] * env[j + lag]; return s / (n - lag); };
+  const minLag = Math.floor(fps * 60 / 180), maxLag = Math.ceil(fps * 60 / 70);
+  let best = 0, bestLag = 0;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const bpm = 60 * fps / lag;
+    // a bar-length lag supports the beat too; nudge towards 90-150 BPM
+    const s = (ac(lag) + 0.5 * ac(lag * 2) + 0.5 * ac(lag * 4)) * (1 - 0.25 * Math.min(1, Math.abs(Math.log2(bpm / 120))));
+    if (s > best) { best = s; bestLag = lag; }
+  }
+  if (!bestLag) return null;
+  const y1 = ac(bestLag - 1), y2 = ac(bestLag), y3 = ac(bestLag + 1), d = (y1 - y3) / (2 * (y1 - 2 * y2 + y3) || 1);
+  const period = (bestLag + (isFinite(d) && Math.abs(d) < 1 ? d : 0)) / fps;
+  const tOf = (j) => (i0 + j * hop) / sr;
+  const onsetNear = (t, win) => {
+    const c = Math.round((t * sr - i0) / hop), w = Math.max(1, Math.round(win * fps));
+    let bj = -1, bv = 0;
+    for (let j = Math.max(0, c - w); j <= Math.min(n - 1, c + w); j++) if (env[j] > bv) { bv = env[j]; bj = j; }
+    return bj < 0 ? t : tOf(bj);
+  };
+  // first hit: strongest onset near the detected start
+  return { period, first: onsetNear(a, 0.3), onsetNear };
 }
 
 // Move t to the nearest upward zero crossing (both ends use upward, so the join matches),

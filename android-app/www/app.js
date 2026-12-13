@@ -222,7 +222,7 @@ function visible() {
 function makeRow(t) {
   const wrap = document.createElement('div');
   wrap.className = 'swipe';
-  wrap.innerHTML = '<div class="under l">✕ Delete</div><div class="under r">✓ Keep</div><div class="row"><div class="cb"></div><div class="tt"><b></b><span></span></div><div class="du"></div></div>';
+  wrap.innerHTML = '<div class="under l">✕ Delete</div><div class="under r">✓ Keep</div><div class="row"><div class="cb"></div><div class="tt"><b></b><span></span></div><em class="brk hidden"></em><div class="du"></div></div>';
   const row = wrap.querySelector('.row');
   row.querySelector('.cb').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -273,6 +273,8 @@ function updateRow(t) {
   row.querySelector('.tt span').textContent = t.artist || t.name;
   row.querySelector('.du').textContent = t.bad ? "can't play" : t.duration ? fmt(t.duration) : '';
   row.classList.toggle('bad', !!t.bad);
+  const nb = t.breaks ?? (typeof knownBreaks === 'function' ? knownBreaks(t) : 0), bk = row.querySelector('.brk');
+  bk.textContent = 'BRK ' + nb; bk.classList.toggle('hidden', !nb);
 }
 function renderList() {
   const list = $('list');
@@ -349,7 +351,9 @@ async function select(t) {
   if (prev) updateRow(prev);
   updateRow(t); scrollToCurrent(); updateNow();
   const token = ++loadToken;
-  peaks = null; peakDur = 0; curBuf = null; $('waveMsg').textContent = 'Loading…'; drawWave();
+  peaks = null; peakDur = 0; curBuf = null; $('waveMsg').textContent = 'Loading…';
+  if (typeof clearBreaksNow === 'function') clearBreaksNow();
+  drawWave();
   let buf;
   try {
     const res = await fetch(fileUrl(t.path));
@@ -368,6 +372,7 @@ async function select(t) {
     peaks = computePeaks(decoded, 1600); peakDur = decoded.duration; curBuf = decoded;
     if (!t.duration) { t.duration = decoded.duration; updateRow(t); }
     $('waveMsg').textContent = '';
+    if (typeof scanBreaks === 'function') scanBreaks(t, decoded);
   } catch { if (token === loadToken) $('waveMsg').textContent = 'No waveform for this file'; }
   drawWave();
 }
@@ -389,6 +394,7 @@ function stopAudio() {
   audio.pause(); audio.removeAttribute('src'); audio.load();
   if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
   peaks = null; peakDur = 0; curBuf = null;
+  if (typeof clearBreaksNow === 'function') clearBreaksNow();
 }
 function seekTo(t) {
   if (!current || !isFinite(audio.duration)) return;
@@ -549,13 +555,19 @@ function drawWave() {
     for (let s = 60; s < dur; s += 60) { const x = Math.round((s / dur) * w) + 0.5; c.strokeStyle = '#262a35'; c.beginPath(); c.moveTo(x, top); c.lineTo(x, bottom); c.stroke(); }
   }
   const playX = dur > 0 ? (audio.currentTime / dur) * w : 0;
+  const brks = dur > 0 && typeof currentBreaks === 'function' ? currentBreaks() : [];
+  for (const b of brks) {
+    const x0 = (b.start / dur) * w, bw = Math.max(3, ((b.end - b.start) / dur) * w);
+    c.fillStyle = 'rgba(181,140,255,.16)'; c.fillRect(x0, 0, bw, h);
+  }
   if (peaks) {
     const n = peaks.length;
     for (let x = 0; x < w; x++) {
       const a = Math.floor((x / w) * n), b = Math.max(a + 1, Math.floor(((x + 1) / w) * n));
       let mx = 0; for (let i = a; i < b && i < n; i++) if (peaks[i] > mx) mx = peaks[i];
       const hh = Math.max(1, mx * half);
-      c.fillStyle = x < playX ? '#5fb3ff' : '#3b4a5e';
+      const inBrk = brks.length && brks.some((b) => x >= (b.start / dur) * w && x <= (b.end / dur) * w);
+      c.fillStyle = inBrk ? (x < playX ? '#c9a8ff' : '#7d62b3') : x < playX ? '#5fb3ff' : '#3b4a5e';
       c.fillRect(x, mid - hh, 1, hh * 2);
     }
   }
@@ -564,12 +576,27 @@ function drawWave() {
     const segs = skim.on ? skim.segs.concat([[skim.segStart, audio.currentTime]]) : skim.segs;
     for (const [a, b] of segs) { const x0 = (a / dur) * w; c.fillRect(x0, bottom + 2, Math.max(2, (b / dur) * w - x0), 4); }
   }
+  // break tabs on top: tap one to open Extract with that break looped
+  for (const b of brks) {
+    const x0 = (b.start / dur) * w, bw = Math.max(3, ((b.end - b.start) / dur) * w);
+    const tw = Math.max(bw, 40), tx = Math.min(w - tw, x0 + bw / 2 - tw / 2);
+    c.fillStyle = '#b58cff'; c.fillRect(tx, 0, tw, BRK_TAB);
+    c.fillStyle = '#14101f'; c.font = '600 12px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('BRK ▸', tx + tw / 2, BRK_TAB / 2 + 1);
+    b._tab = [tx / w, (tx + tw) / w];
+  }
   if (current && dur > 0) { c.fillStyle = '#fff'; c.fillRect(Math.round(playX), 0, 2, h); }
 }
+const BRK_TAB = 20;
 canvas.addEventListener('click', (e) => {
   if (!current || !isFinite(audio.duration)) return;
-  const r = canvas.getBoundingClientRect();
-  seekTo(((e.clientX - r.left) / r.width) * audio.duration);
+  const r = canvas.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width;
+  // a tap on a break's tab (top 40% of the waveform) opens Extract with that break looped
+  if (e.clientY - r.top < Math.max(BRK_TAB + 8, r.height * 0.4) && typeof currentBreaks === 'function') {
+    const b = currentBreaks().find((x) => x._tab && fx >= x._tab[0] - 0.01 && fx <= x._tab[1] + 0.01);
+    if (b) { openExtract({ start: b.start, end: b.end }); return; }
+  }
+  seekTo(fx * audio.duration);
 });
 window.addEventListener('resize', drawWave);
 

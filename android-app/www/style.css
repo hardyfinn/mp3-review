@@ -173,3 +173,6 @@ canvas{display:block;width:100%;height:100%}
 .crashBox pre { flex: 1; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-all; background: #0b0e14; padding: 8px; border-radius: 8px; margin: 0; user-select: text; -webkit-user-select: text; }
 .crashBox div { display: flex; gap: 10px; }
 .crashBox button { flex: 1; font-size: 18px; padding: 12px; border-radius: 10px; border: 0; background: #2a3344; color: #fff; }
+
+.row .brk{font-style:normal;font-size:11px;font-weight:700;color:#14101f;background:#b58cff;border-radius:6px;padding:2px 6px;margin-right:8px;align-self:center;white-space:nowrap}
+.row .brk.hidden{display:none}
