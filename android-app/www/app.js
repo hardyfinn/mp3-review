@@ -166,7 +166,8 @@ async function openFolder(f, auto = false) {
   renderList(); updateStats();
   if (!tracks.length) {
     $('list').innerHTML = '<div class="empty">No music files in this folder.</div>'; updateNow();
-    if (auto) { skipped.push(f.name); goNextFolder(); }  // moving on by itself: skip empty folders without stopping
+    if (auto) { skipped.push(f.name); goNextFolder(); return; }  // moving on by itself: skip empty folders without stopping
+    showSkipEmpty(f);
     return;
   }
   if (auto && skipped.length) { toast(`Skipped ${skipped.length === 1 ? 'empty folder ' + skipped[0] : skipped.length + ' empty folders'}`, 3000); }
@@ -521,6 +522,33 @@ function goNextFolder() {
   openFolder(next, true);
 }
 const scheduleNextFolder = goNextFolder;
+// Empty folder opened by hand: offer a button to the next folder that has music (looks ahead to name it).
+async function hasMusic(f) {
+  try {
+    const r = await Lib.scanFolder({ path: f.path });
+    return r.files.some((x) => (!f.loose || !x.disc) && !EXTRACT_RE.test(x.name));
+  } catch { return false; }
+}
+async function showSkipEmpty(f) {
+  const box = document.createElement('div'); box.className = 'skipEmpty';
+  const btn = document.createElement('button'); btn.className = 'skipBtn'; btn.textContent = 'Skip to next folder ▸'; btn.disabled = true;
+  const note = document.createElement('div'); note.className = 'skipNote'; note.textContent = 'Looking for the next folder with music…';
+  box.append(btn, note); $('list').appendChild(box);
+  const i = folders.findIndex((x) => x.path === f.path);
+  let target = null, passed = 0;
+  for (let j = i + 1; j < folders.length; j++) {
+    if (folder !== f) return;                      // moved on meanwhile
+    if (await hasMusic(folders[j])) { target = folders[j]; break; }
+    passed++;
+  }
+  if (folder !== f) return;
+  if (!target) { btn.remove(); note.textContent = 'No folders with music after this one.'; return; }
+  btn.disabled = false;
+  btn.innerHTML = '';
+  btn.append('Skip to next folder ▸ ', Object.assign(document.createElement('b'), { textContent: target.name }));
+  note.textContent = passed ? `Passes over ${passed} more empty folder${passed === 1 ? '' : 's'}.` : '';
+  btn.onclick = () => openFolder(target);
+}
 function cancelCountdown() {
   if (countdown) { clearInterval(countdown); countdown = null; $('toast').classList.add('hidden'); }
 }
