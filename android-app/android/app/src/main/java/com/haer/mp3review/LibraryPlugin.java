@@ -48,6 +48,20 @@ public class LibraryPlugin extends Plugin {
 
     static int cmp(String a, String b) { return a.compareToIgnoreCase(b); }
 
+    @Override
+    public void load() { MediaHub.init(getContext(), this); }
+
+    // ---------- Headphone buttons ----------
+    void mediaButton(String action) { JSObject o = new JSObject(); o.put("action", action); notifyListeners("mediaButton", o); }
+
+    @PluginMethod
+    public void mediaState(PluginCall call) {
+        boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
+        String t = call.getString("title", ""), a = call.getString("artist", "");
+        getActivity().runOnUiThread(() -> { MediaHub.set(playing, t, a); PlaybackService.refresh(getContext()); });
+        call.resolve();
+    }
+
     // ---------- Access ----------
     @PluginMethod
     public void hasAccess(PluginCall call) {

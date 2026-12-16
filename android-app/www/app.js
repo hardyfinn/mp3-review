@@ -414,13 +414,15 @@ document.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('clic
 }));
 $('startBtn').onclick = () => { stopSkim(); seekTo(0); };
 $('playBtn').onclick = () => { if (!current) return; if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
-const ICON = {"play": "<svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 4.5l13 7.5-13 7.5z\" fill=\"currentColor\"/></svg>", "pause": "<svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"6\" y=\"4.5\" width=\"4\" height=\"15\" rx=\"1\" fill=\"currentColor\" stroke=\"none\"/><rect x=\"14\" y=\"4.5\" width=\"4\" height=\"15\" rx=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg>", "skim": "<svg viewBox=\"0 0 25 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M10 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M18 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M7.5 19.5h1M15.5 19.5h1\" stroke-width=\"2.5\"/></svg>"};
-audio.addEventListener('play', () => { $('playBtn').innerHTML = ICON.pause; $('playBtn').setAttribute('aria-label', 'Pause'); Lib.keepAlive({ on: true, text: current ? (current.title || current.name) : 'Reviewing' }).catch(() => {}); loop(); });
 let keepOffTimer = 0;
+const ICON = {"play": "<svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 4.5l13 7.5-13 7.5z\" fill=\"currentColor\"/></svg>", "pause": "<svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"6\" y=\"4.5\" width=\"4\" height=\"15\" rx=\"1\" fill=\"currentColor\" stroke=\"none\"/><rect x=\"14\" y=\"4.5\" width=\"4\" height=\"15\" rx=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg>", "skim": "<svg viewBox=\"0 0 25 24\" width=\"26\" height=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M10 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M18 8l5 4-5 4z\" fill=\"currentColor\"/><path d=\"M7.5 19.5h1M15.5 19.5h1\" stroke-width=\"2.5\"/></svg>"};
+audio.addEventListener('play', () => { $('playBtn').innerHTML = ICON.pause; $('playBtn').setAttribute('aria-label', 'Pause'); clearTimeout(keepOffTimer); Lib.keepAlive({ on: true, text: current ? (current.title || current.name) : 'Reviewing' }).catch(() => {}); sendMediaState(); loop(); });
 audio.addEventListener('pause', () => {
   $('playBtn').innerHTML = ICON.play; $('playBtn').setAttribute('aria-label', 'Play');
   clearTimeout(keepOffTimer);
-  keepOffTimer = setTimeout(() => { if (audio.paused) Lib.keepAlive({ on: false }).catch(() => {}); }, 3000);
+  // stay alive a while when paused, so a headphone tap can start it again with the screen off
+  keepOffTimer = setTimeout(() => { if (audio.paused) Lib.keepAlive({ on: false }).catch(() => {}); }, 10 * 60 * 1000);
+  sendMediaState();
   drawWave(); updateTime();
 });
 audio.addEventListener('seeked', () => { drawWave(); updateTime(); });
@@ -497,12 +499,48 @@ function markAndNext(status) {
   setStatus(current, status);
   const next = neighbour(1);
   if (next) { select(next); return; }
+  // Hardy: marking the last track always moves on; skipped tracks stay unreviewed (folder shows ◐)
   stopSkim();
-  const todo = sorted().find((t) => statusOf(t) === 'todo' && !t.bad);
-  if (todo) { toast('End of list. Going back to the first one you skipped.'); select(todo); return; }
   goNextFolder();
 }
 $('keepBtn').onclick = () => markAndNext('keep');
+
+// ---------- Headphone buttons (swipe forward = Keep, back = Delete, tap = play/pause) ----------
+function sendMediaState() {
+  const t = current;
+  Lib.mediaState({ playing: !audio.paused, title: t ? (t.title || t.name) : 'MP3 Review', artist: t ? (t.artist || '') : '' }).catch(() => {});
+}
+function beep(n) {
+  // one high beep = keep, two low beeps = delete; mixed over the music so you know which one landed
+  try {
+    audioCtx = audioCtx || new AudioContext({ sampleRate: 44100 });
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const f = n === 1 ? 1320 : 520, t0 = audioCtx.currentTime + 0.02;
+    for (let i = 0; i < n; i++) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(), a = t0 + i * 0.16;
+      o.frequency.value = f; o.type = 'sine';
+      g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(0.3, a + 0.005);
+      g.gain.setValueAtTime(0.3, a + 0.08); g.gain.linearRampToValueAtTime(0, a + 0.1);
+      o.connect(g); g.connect(audioCtx.destination); o.start(a); o.stop(a + 0.12);
+    }
+  } catch {}
+}
+function onMediaButton(action) {
+  const extractOpen = !$('extractScreen').classList.contains('hidden');
+  if (action === 'next' || action === 'previous') {
+    if (extractOpen || !current || $('reviewScreen').classList.contains('hidden')) return;
+    const keep = action === 'next';
+    beep(keep ? 1 : 2);
+    markAndNext(keep ? 'keep' : 'del');
+    return;
+  }
+  if (extractOpen) { $('xPlay').click(); return; }
+  if (!current) return;
+  if (action === 'play') audio.play().catch(() => {});
+  else if (action === 'pause') audio.pause();
+  else if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+}
+try { Lib.addListener('mediaButton', (e) => onMediaButton(e.action)); } catch {}
 $('delBtn').onclick = () => markAndNext('del');
 $('undoBtn').onclick = () => {
   const u = undoStack.pop();
@@ -557,6 +595,7 @@ $('toastBtn').onclick = () => { cancelCountdown(); toast('Stopped. Tap Folders t
 // ---------- Now playing ----------
 function updateNow() {
   const t = current;
+  sendMediaState();
   if (!t) { $('nowTitle').innerHTML = '&nbsp;'; $('nowArtist').innerHTML = '&nbsp;'; $('nowFile').innerHTML = '&nbsp;'; return; }
   $('nowTitle').textContent = t.title || t.name;
   $('nowArtist').textContent = t.artist || '(no artist tag)';
