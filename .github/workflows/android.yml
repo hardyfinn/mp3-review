@@ -64,6 +64,7 @@ jobs:
         with:
           name: mp3-review-apk
           path: android-app/MP3-Review-*-android.apk
+          retention-days: 2
       - name: Publish APK as a release (download it on the phone)
         if: github.event_name != 'schedule'
         env:
