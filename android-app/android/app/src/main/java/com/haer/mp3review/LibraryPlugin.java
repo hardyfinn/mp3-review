@@ -340,6 +340,54 @@ public class LibraryPlugin extends Plugin {
         });
     }
 
+    // ---------- Chunked save (big files must not cross the bridge in one piece: 1.5.1 ran out of memory) ----------
+    File partFile(String id) { return new File(getContext().getCacheDir(), "save-" + id.replaceAll("[^A-Za-z0-9]", "") + ".part"); }
+
+    @PluginMethod
+    public void writeBegin(PluginCall call) {
+        String id = Long.toString(System.nanoTime(), 36);
+        File f = partFile(id);
+        try { new java.io.FileOutputStream(f).close(); } catch (Exception e) { call.reject("Could not start saving: " + e.getMessage()); return; }
+        JSObject r = new JSObject(); r.put("id", id); call.resolve(r);
+    }
+
+    @PluginMethod
+    public void writeAppend(PluginCall call) {
+        String id = call.getString("id"), data = call.getString("data");
+        if (id == null || data == null) { call.reject("bad chunk"); return; }
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(partFile(id), true)) {
+            out.write(android.util.Base64.decode(data, android.util.Base64.DEFAULT));
+            call.resolve();
+        } catch (Throwable e) { call.reject("Could not save: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void writeFinish(PluginCall call) {
+        String id = call.getString("id"), dir = call.getString("dir"), name = call.getString("name");
+        getBridge().execute(() -> {
+            File part = partFile(id);
+            try {
+                new File(dir).mkdirs();
+                File f = new File(dir, name);
+                int dot = name.lastIndexOf('.');
+                String stem = dot < 0 ? name : name.substring(0, dot), ext = dot < 0 ? "" : name.substring(dot);
+                for (int n = 2; f.exists(); n++) f = new File(dir, stem + " " + n + ext);
+                if (!part.renameTo(f)) {   // cache and Music are on different mounts: copy instead
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(part); java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                        byte[] b = new byte[1 << 16]; int k; while ((k = in.read(b)) > 0) out.write(b, 0, k);
+                    }
+                    part.delete();
+                }
+                MediaScannerConnection.scanFile(getContext(), new String[]{f.getAbsolutePath()}, null, null);
+                JSObject r = new JSObject(); r.put("path", f.getAbsolutePath()); r.put("name", f.getName());
+                call.resolve(r);
+            } catch (Throwable e) { part.delete(); call.reject("Could not save: " + e.getMessage()); }
+        });
+    }
+
+    @PluginMethod
+    public void writeAbort(PluginCall call) { String id = call.getString("id"); if (id != null) partFile(id).delete(); call.resolve(); }
+
     // ---------- Extract library ----------
     static final java.util.regex.Pattern EXTRACT = java.util.regex.Pattern.compile(
             "\\(\\d+m\\d+s\u2013\\d+m\\d+s\\)( [+\u2212-][\\d.]+st)?( \\d+)?\\.wav$", java.util.regex.Pattern.CASE_INSENSITIVE);

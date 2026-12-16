@@ -729,6 +729,18 @@ function resample(src, s0, n, rate) {
   }
   return out;
 }
+// Send the file across in pieces of 768 KB (a multiple of 3, so each piece is valid base64 on its own).
+async function saveChunked(bytes, dir, name, btn) {
+  const { id } = await Lib.writeBegin();
+  const CH = 768 * 1024;
+  try {
+    for (let o = 0; o < bytes.length; o += CH) {
+      await Lib.writeAppend({ id, data: toBase64(bytes.subarray(o, Math.min(bytes.length, o + CH))) });
+      if (btn && bytes.length > CH * 4) btn.textContent = `Saving ${Math.round(100 * Math.min(1, (o + CH) / bytes.length))}%`;
+    }
+    return await Lib.writeFinish({ id, dir, name });
+  } catch (e) { try { await Lib.writeAbort({ id }); } catch {} throw e; }
+}
 function toBase64(u8) {
   let s = ''; const CH = 0x8000;
   for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
@@ -746,7 +758,7 @@ $('xSave').onclick = async () => {
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
     const bytes = wavBytes();
-    const r = await Lib.writeFile({ dir: xdir(), name: extractName(), data: toBase64(bytes) });
+    const r = await saveChunked(bytes, xdir(), extractName(), btn);
     noteExtract(r.path, { src: current.path, srcDir: current.path.slice(0, current.path.lastIndexOf('/')), artist: current.artist || '', title: current.title || '', start: X.start, semi: X.semi, savedAt: Date.now() });
     await closeExtract();
     toast(`Saved ${r.name}`, 3500);
